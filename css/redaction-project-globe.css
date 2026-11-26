@@ -19,8 +19,31 @@
   /* room to scroll past the text, over the globe, before the rest of the page comes */
   padding-bottom: 12.5vh;
 }
-/* the line and the labels go as the write-up comes (--told, set by the script) */
-.redaction_caption { opacity: var(--told, 1); }
+/* The line and the labels stay with the globe throughout, moving aside with it. Where the write-up
+   takes the whole width, the globe dims behind it and they dim and blur with it (--behind,
+   --behind-blur: the script), so they don't fight the text over them. */
+.redaction_caption,
+.redaction_state {
+  --behind: 1;
+  --behind-blur: 0px;
+  filter: blur(var(--behind-blur));
+}
+.redaction_caption { opacity: var(--behind); }
+
+/* On the home page the stage rides a track from a screen above the section to the section's foot:
+   sticky to the top of the screen, so the section opens onto it as a window, and at the section's
+   end it scrolls away with the last screen of the write-up, background and all. (On its own page
+   the stage is simply fixed.) The section's clip-path cuts the track to the section's own box. */
+.redaction_track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -100vh;
+  top: -100lvh;
+  bottom: 0;
+  pointer-events: none;
+}
+.redaction_track > .redaction_stage { position: sticky; }
 
 .redaction_stage {
   position: fixed;
@@ -57,7 +80,7 @@
 }
 .redaction_line {
   display: block;
-  height: 1.7em;
+  height: auto;   /* from its aspect-ratio (set by the script), so a narrow column scales it whole */
   max-width: 100%;
   margin: 0 auto;
 }
@@ -85,6 +108,7 @@
 /* and higher on the kiosk's tube, clear of the bezel's curve */
 .redaction_stage[data-lite] .redaction_caption { bottom: max(12vh, 64px); }
 
+/* Both are centred on the globe (left and width set by the script), wherever it is. */
 /* What the globe is doing, above it, as the app's HUD labels it (RecordingHUD.swift): pictures of
    its SF Compact Display Semibold labels (tools/render_new_modality_text.swift), 61pt and 29pt
    lines for its 330pt globe, so scaled by --hud (globe size / 330), set by the script. */
@@ -96,7 +120,13 @@
   transition: opacity 0.25s ease;
   --hud: 1;
 }
-.redaction_state.redaction_state_on { opacity: var(--told, 1); }
-.redaction_state img { display: block; margin: 0 auto; max-width: 100%; width: auto; }
+.redaction_state.redaction_state_on { opacity: var(--behind); }
+.redaction_state img { display: block; margin: 0 auto; max-width: 100%; width: auto; object-fit: contain; }
 .redaction_state_title { height: calc(61px * var(--hud)); }
 .redaction_state_detail { height: calc(29px * var(--hud)); }
+
+/* Low resolution (data-lowres, set by the script): the canvas holds far fewer pixels than it is
+   shown at, each blown up to a hard-edged square rather than smoothed over. */
+.redaction_stage[data-lowres] .redaction_canvas {
+  image-rendering: pixelated;
+}

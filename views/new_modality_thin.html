@@ -1,5 +1,8 @@
 <!-- new-modality: seen through a full-height gap in the page (css/redaction-project-globe.css).
      The redaction project globe is drawn by js/redaction-project-globe.js. -->
+<!-- the track: from a screen above the section to its foot, so the stage holds still as the
+     section scrolls past it and then leaves with the section's last screen -->
+<div class="redaction_track">
 <div class="redaction_stage">
   <canvas class="redaction_canvas" aria-hidden="true"></canvas>
   <!-- for browsers that can't draw the globe; not downloaded unless shown -->
@@ -7,6 +10,7 @@
   <!-- the line, written in as the globe hears it: pictures of it, filled in by the script -->
   <p class="redaction_caption" aria-hidden="true"></p>
   <p class="visually-hidden">The mouse and keyboard are dead. Long live new-modality.</p>
+</div>
 </div>
 <!-- the section's first screen: the line is said here -->
 <div class="redaction_intro"></div>

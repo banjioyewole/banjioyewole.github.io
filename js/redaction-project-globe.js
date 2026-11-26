@@ -1,5 +1,5 @@
-// The redaction project globe, in new-modality's window in the page (#new_modality, between Myngo
-// and the autonomous flight project): a full-height gap that looks through the site to this.
+// The redaction project globe, in new-modality's window in the page (#new_modality, after Movi
+// Cinema Robot): a full-height gap that looks through the site to this.
 //
 // A port to three.js of new-modality's SceneKit globe (new-modality: Sources/Modality/GlobeScene.swift)
 // as the phone draws it in its Vision look (new-modality-mobile: GlobeHub.swift, LensFringe.metal):
@@ -7,10 +7,12 @@
 // behind, blur toward the foot, the lens's colour fringes and the idle flicker. On top of that, the
 // globe "hears" its own line being said: it swells with each syllable as the words are written in.
 //
-// The stage is position: fixed inside a section with clip-path: inset(0) (css/redaction-project-globe.css),
-// so it is only ever seen through the section, as the page scrolls past it. It renders only while
+// The stage holds still on the screen inside a section with clip-path: inset(0) (css/redaction-project-globe.css),
+// so it is only ever seen through the section, as the page scrolls past it; on the home page it
+// leaves with the section's last screen. It renders only while
 // the section is on screen.
 import * as THREE from 'three';
+import { startRoomLights, updateRoomLights, setRoomUniforms, roomTintChunk, MAX_STOPS } from './room-lights.js';
 
 const TAU = Math.PI * 2;
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -31,6 +33,20 @@ const LITE_SCALE = 1.3;
 // ?aa=1 brings it back. ?dots=0 drops the dot wall and ?cut=0 the arrow's cut, which cost little
 // and nothing respectively once the cut's shader was unrolled.
 const KNOB = (name, lite = true) => (params.has(name) ? params.get(name) !== '0' : lite);
+// The room's lights (js/room-lights.js): the globe takes on the colours of RU1's Hue lights, as
+// the MDR site does, read from the kiosk's own light bridge. Only on the kiosk (lite), or with
+// ?lights=<bridge url>; anywhere else there is no bridge, and Chrome would ask every visitor for
+// leave to reach this machine's loopback.
+const ROOM_LIGHTS = params.has('lights') ? params.get('lights') !== '0' : LITE;
+// Low resolution: the canvas drawn with only so many pixels across the globe (as it stands in the
+// middle of the screen), and the whole of it shown blown up with every pixel square, so the
+// struts and dots alias and crawl as they would on an old machine. Set by the section
+// (data-lowres, in pixels; /new-modality/ asks for 200), or ?lowres=N; 0 is off. Never more
+// pixels than it would otherwise have. The line and the HUD's labels are images in the page over
+// the canvas, so they stay sharp.
+// In HYPERCHROMATIC the dots behind the globe show the colours this many seconds late (?chromaticlag=).
+const CHROMATIC_DOTS_LAG = Number(params.get('chromaticlag') ?? 0.25);
+const lowresFor = (section) => Math.max(0, Number(params.get('lowres') ?? section.dataset.lowres) || 0);
 
 // ---------- From GlobeScene.swift (numbers read out of assets/redaction-project.blend) ----------
 const SEGMENTS = 18, RINGS = 13, FIRST_MERIDIAN = 70 * Math.PI / 180;
@@ -59,7 +75,6 @@ const LAMP_DIP = 2.5;
 const TRACE = { duration: 1.4, blank: 0.08, follower: 0.04, between: 0.05, bright: 0.5 };
 const DOTS = { count: 24000, radius: 40, color: 0x636366, spacing: 0.11, size: 0.013 };
 const RING = { run: 0.75, tail: 0.4, edge: 0.04, swellRise: 0.25, swellFall: 0.9 };
-const TOUCH = { push: -1.3, stiffness: 180, damping: 10, ring: 0.45, swell: 0.6 };   // a tap on the globe
 const BLUR = { above: (0.7 - 0.125) / 0.75, below: 0.125 / 0.75, globe: 1.5, dots: 1.5, dotsGain: 2 };
 
 const STRUT_RADIUS = END_THICKNESS * STROKE / 2;
@@ -97,7 +112,7 @@ const LINE_IMAGES = [{ name: 'line-1', w: 396, h: 34 }, { name: 'line-2', w: 285
 // drop-shadows: see the CSS), and returns how to reveal the first `counts[i]` characters of each.
 function buildCaption(caption) {
   caption.innerHTML = LINE_IMAGES.map(({ name, w, h }) =>
-    `<span class="redaction_line" style="width:calc(1.7em * ${w} / ${h})"><img src="${TEXT(name)}" alt=""></span>`).join('');
+    `<span class="redaction_line" style="width:calc(1.7em * ${w} / ${h}); aspect-ratio:${w} / ${h}"><img src="${TEXT(name)}" alt=""></span>`).join('');
   const lines = [...caption.children];
   return (counts) => lines.forEach((line, i) => {
     const shown = counts[i] / SPEECH.text[i].length;
@@ -468,6 +483,7 @@ const inkFragment = /* glsl */`
   uniform float inkGain, waveFront, waveDepth;
   uniform vec3 eyeG, lampG;
   varying vec3 vP;
+  ${roomTintChunk}
   #ifdef CUT
   ${gapChunk}
   #endif
@@ -499,7 +515,7 @@ const inkFragment = /* glsl */`
     float fall = 1.0 / (1.0 + 1.5 * reach * reach);
     float diffuse = max((dot(n, L) + 0.7) / 1.7, 0.0) * fall * 1.7;
     float glint = pow(max(dot(n, normalize(L + V)), 0.0), 10.0) * fall * 0.6;
-    gl_FragColor = vec4(c * (0.5 * min(inkGain, 1.0) + 0.5 * (diffuse + glint) * inkGain), 1.0);
+    gl_FragColor = vec4(roomTint(c * (0.5 * min(inkGain, 1.0) + 0.5 * (diffuse + glint) * inkGain)), 1.0);
     #include <colorspace_fragment>
     gl_FragColor *= kept;
   }`;
@@ -507,11 +523,15 @@ const inkFragment = /* glsl */`
 const dotsVertex = /* glsl */`
   uniform float size;
   varying vec2 wallAt;
+  varying float cover;
   void main() {
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     wallAt = mv.xy / max(-mv.z, 0.001);
     gl_Position = projectionMatrix * mv;
-    gl_PointSize = size;
+    // A point is at least a pixel; one asked to be smaller (low resolution) is that pixel, lit by
+    // the share of it the dot would have covered.
+    gl_PointSize = max(size, 1.0);
+    cover = min(size * size, 1.0);
   }`;
 // The dots, and the white ring a success runs out across them from behind the globe.
 const dotsFragment = /* glsl */`
@@ -519,18 +539,20 @@ const dotsFragment = /* glsl */`
   uniform float opacity;
   uniform vec4 ring;   // front, tail, edge, gain (0: none)
   varying vec2 wallAt;
+  ${roomTintChunk}
+  varying float cover;
   void main() {
     vec2 c = gl_PointCoord * 2.0 - 1.0;
     float r2 = dot(c, c);
     if (r2 > 1.0) discard;
-    float a = (1.0 - smoothstep(0.55, 1.0, r2)) * opacity;
+    float a = (1.0 - smoothstep(0.55, 1.0, r2)) * opacity * cover;
     vec3 col = dotColor;
     if (ring.w > 0.0) {
       float behind = ring.x - length(wallAt);
       float k = behind >= 0.0 ? exp(-behind / ring.y) : 1.0 - smoothstep(0.0, ring.z, -behind);
       col = mix(col, vec3(ring.w), clamp(k, 0.0, 1.0));
     }
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(roomTint(col), 1.0);
     #include <colorspace_fragment>
     gl_FragColor = vec4(gl_FragColor.rgb * a, a);
   }`;
@@ -596,6 +618,8 @@ function startGlobe(stage) {
   const section = stage.closest('.redaction_window');
 
   if (LITE) stage.dataset.lite = '';
+  const globePixels = lowresFor(section);
+  if (globePixels) stage.dataset.lowres = '';
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: KNOB('aa', false), alpha: false, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setClearColor(0x000000, 0);
@@ -613,7 +637,16 @@ function startGlobe(stage) {
   const lean = new THREE.Group(), globe = new THREE.Group(), spinner = new THREE.Group();
   scene.add(lean); lean.add(globe); globe.add(spinner);
 
+  // the room's lights (see js/room-lights.js): the globe's, and the dots' own, which trail it in
+  // HYPERCHROMATIC by CHROMATIC_DOTS_LAG seconds
+  const roomUniforms = () => ({
+    roomLight: { value: Array.from({ length: MAX_STOPS }, () => new THREE.Vector3()) },
+    roomCount: { value: 0 }, roomMix: { value: 0 }, roomDrift: { value: 0 }, roomRes: { value: new THREE.Vector2(1, 1) },
+  });
+  const room = roomUniforms(), dotRoom = roomUniforms();
+  if (ROOM_LIGHTS) startRoomLights();
   const uniforms = {
+    ...room,
     globeFromWorld: { value: new THREE.Matrix4() },
     inkGain: { value: 1 }, waveFront: { value: 0 }, waveDepth: { value: 0 },
     eyeG: { value: new THREE.Vector3() }, lampG: { value: new THREE.Vector3() },
@@ -668,7 +701,11 @@ function startGlobe(stage) {
   overlay.quaternion.copy(camera.quaternion);
   lean.add(overlay);
   const arrowMesh = new THREE.Mesh(undefined, inkMaterial); arrowMesh.renderOrder = 1;
-  const glowMesh = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })); glowMesh.renderOrder = 2;
+  const glowMesh = new THREE.Mesh(undefined, new THREE.ShaderMaterial({
+    uniforms: room, side: THREE.DoubleSide,
+    vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `${roomTintChunk}\n void main() { gl_FragColor = vec4(roomTint(vec3(1.0)), 1.0);\n #include <colorspace_fragment>\n }`,
+  })); glowMesh.renderOrder = 2;
   for (const mesh of [arrowMesh, glowMesh]) { mesh.frustumCulled = false; mesh.visible = false; overlay.add(mesh); }
 
   let arrowKey = '';
@@ -732,6 +769,7 @@ function startGlobe(stage) {
   const dotGeometry = new THREE.BufferGeometry();
   dotGeometry.setAttribute('position', new THREE.BufferAttribute(dotPositions, 3));
   const dotUniforms = {
+    ...dotRoom,
     size: { value: 4 }, opacity: { value: 0 },
     dotColor: { value: new THREE.Color(DOTS.color) }, ring: { value: new THREE.Vector4(0, 1, 1, 0) },
   };
@@ -746,7 +784,7 @@ function startGlobe(stage) {
 
   // Post: dots and scene drawn apart, each blurred toward the foot, then the lens over both.
   const rt = (samples = 0) => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples });
-  const targets = LITE ? {} : { dots: rt(), scene: rt(4), tmp: rt(), dotsBlur: rt(), sceneBlur: rt() };
+  const targets = LITE ? {} : { dots: rt(), scene: rt(globePixels ? 0 : 4), tmp: rt(), dotsBlur: rt(), sceneBlur: rt() };
   const quadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   const quadScene = new THREE.Scene();
@@ -776,12 +814,17 @@ function startGlobe(stage) {
 
   // ---------- Layout ----------
   let W = 1, H = 1, pr = 1, D = 1, vfov = 20, centreY = 0.44, cx = 0.5;
+  // the globe's size, across, in the middle of the screen (before any move aside for the write-up)
+  const centredSize = () => Math.min(W * 0.5, H * 0.34) * (LITE ? LITE_SCALE : 1);
   function layout() {
     W = Math.max(1, stage.clientWidth); H = Math.max(1, stage.clientHeight);
     pr = Math.min(window.devicePixelRatio || 1, LITE ? 1 : 1.75);
+    if (globePixels) pr = Math.min(pr, globePixels / centredSize());
     renderer.setPixelRatio(pr);
     renderer.setSize(W, H, false);
     for (const t of Object.values(targets)) t.setSize(Math.round(W * pr), Math.round(H * pr));
+    renderer.getDrawingBufferSize(room.roomRes.value);
+    dotRoom.roomRes.value.copy(room.roomRes.value);
     placed = null;
     place();
   }
@@ -791,7 +834,8 @@ function startGlobe(stage) {
   // projects have) scrolls up over the globe. If the globe clears the text column where it is, it
   // stays in the middle; if not, it slides into the space right of the text, as the other projects'
   // pictures sit, and shrinks to fit it. Where the text takes the whole width (phones), it dims
-  // behind it instead. The line and the labels go as the text comes.
+  // behind it instead, and its line and labels dim and blur with it. The line and the labels go
+  // wherever it goes, centred on it.
   //
   // The scroll only says whether the write-up has come (its top past a quarter of the way up the
   // screen); the globe gets there on a critically damped spring of its own, about a second, so a
@@ -802,7 +846,7 @@ function startGlobe(stage) {
   const ASIDE_RATE = 6;   // the spring's ω: settles in about a second
   function place(dt = 0) {
     if (story && !storyText) storyText = story.querySelector('.container_one');
-    const D0 = Math.min(W * 0.5, H * 0.34) * (LITE ? LITE_SCALE : 1);
+    const D0 = centredSize();
     let arrived = 0, toX = W / 2, toD = D0, dim = 0;
     if (story && storyText) {
       const top = story.getBoundingClientRect().top - stage.getBoundingClientRect().top;
@@ -828,8 +872,20 @@ function startGlobe(stage) {
     placed = key;
     cx = W / 2 + (toX - W / 2) * arrived;
     D = D0 + (toD - D0) * arrived;
+    // the globe dims behind the text; its line and labels dim with it and blur, so their crisp
+    // white doesn't fight the text over them (--behind, --behind-blur: css/redaction-project-globe.css)
     canvas.style.opacity = dim ? (1 - dim * arrived).toFixed(3) : '';
-    stage.style.setProperty('--told', (1 - arrived).toFixed(3));
+    for (const el of [caption, stateLabel]) {
+      el.style.setProperty('--behind', dim ? (1 - dim * arrived).toFixed(3) : '1');
+      el.style.setProperty('--behind-blur', dim ? `${(6 * arrived).toFixed(2)}px` : '0px');
+    }
+    // the line and the labels centred on the globe, as wide as fits on both sides of it
+    const half = Math.max(0, Math.min(cx, W - cx) - 16);
+    for (const el of [caption, stateLabel]) {
+      el.style.left = `${(cx - half).toFixed(1)}px`;
+      el.style.right = 'auto';
+      el.style.width = `${(2 * half).toFixed(1)}px`;
+    }
     vfov = 2 * Math.atan(H * TAN_R / D) * 180 / Math.PI;
     camera.fov = vfov;
     camera.aspect = W / H;
@@ -906,7 +962,7 @@ function startGlobe(stage) {
   // On a page of its own (data-replay, in seconds), the line comes round again after that long.
   const replay = Number(section.dataset.replay) || 0;
   let spin = 0, lastSpin = 0, lastTilt = START_TILT, follow = 1;
-  let env = 0, pulse = 1, wrap = 0, softness = 1, bounce = 0, bounceV = 0, ringGain = 1, ringSwell = 1;
+  let env = 0, pulse = 1, wrap = 0, softness = 1, ringGain = 1, ringSwell = 1;
   let waveStartedAt = null, ringAt = null, traceAt = null, traceBright = false, nextTraceAt = Infinity;
   const flicker = createFlicker();
   const wallQ = new THREE.Quaternion(), dq = new THREE.Quaternion();
@@ -923,12 +979,16 @@ function startGlobe(stage) {
     last = now;
     place(dt);
     clock += dt;
+    roomMoving = ROOM_LIGHTS && updateRoomLights(dt || 0.016);
+    setRoomUniforms(room);
+    setRoomUniforms(dotRoom, CHROMATIC_DOTS_LAG);
+    room.roomDrift.value = dotRoom.roomDrift.value = Math.sin(clock * 0.05 * Math.PI) * 0.06;
 
     // ----- the timeline -----
     if (engaged && introAt == null) { introAt = clock; speechAt = clock + INTRO_LENGTH + 0.4; }
-    // Arrived part-way down, at the write-up (a reload there, or a jump): the first screen was never
-    // seen, so the globe comes in now, beside the text, and the line waits to be scrolled up to.
-    if (!engaged && visible && introAt == null && storyCame) { introAt = clock; needsSpeech = true; }
+    // Arrived part-way down, at the write-up (a reload there, or a jump, or back up from below): the
+    // first screen was never seen, so the globe comes in now beside the text and says its line there.
+    if (!engaged && visible && storyCame) engaged = true;
     if (replay && succeeded && !needsSpeech && clock - successAt > replay) {
       needsSpeech = true;
       showCaption(SPEECH.text.map(() => 0));
@@ -970,11 +1030,7 @@ function startGlobe(stage) {
     const raw = listening ? loudnessAt(sp) : 0;
     env += (raw - env) * (1 - Math.exp(-dt / (raw > env ? 0.03 : 0.15)));
     pulse += (1 + LOUDNESS_GAIN * env - pulse) * (1 - Math.exp(-dt / 0.05));
-    // a tap's bounce: a spring, pushed in and settling back
-    bounceV += (-TOUCH.stiffness * bounce - TOUCH.damping * bounceV) * dt;
-    bounce += bounceV * dt;
-    if (Math.abs(bounce) < 1e-4 && Math.abs(bounceV) < 1e-3) bounce = bounceV = 0;
-    const size = pulse * (1 + bounce);
+    const size = pulse;
     lean.scale.setScalar(size);
     // the arrow wraps round the globe while it hears and works, and lies flat again after
     const wrapGoal = listening || working ? 1 : 0;
@@ -1097,9 +1153,12 @@ function startGlobe(stage) {
       }
     }
     if (failed) return fallBack();
-    if (visible && !reduceMotion) raf = requestAnimationFrame(frame);
+    if (visible && (!reduceMotion || roomMoving)) raf = requestAnimationFrame(frame);
     else last = null;
   }
+  // Holding still (reduced motion), it still looks for the lights changing now and then.
+  let roomMoving = false;
+  if (ROOM_LIGHTS && reduceMotion) setInterval(() => { dirty = true; kick(); }, 1000);
   function kick() {
     if (!raf && (visible || dirty)) raf = requestAnimationFrame(frame);
   }
@@ -1124,7 +1183,7 @@ function startGlobe(stage) {
       speechAt = null;
       engaged = false;
       if (!reduceMotion) showCaption(SPEECH.text.map(() => 0));
-      env = 0; pulse = 1; wrap = 0; softness = 1; bounce = bounceV = 0; waveStartedAt = null; ringAt = null; traceAt = null;
+      env = 0; pulse = 1; wrap = 0; softness = 1; waveStartedAt = null; ringAt = null; traceAt = null;
       showState('');
       dotUniforms.ring.value.set(0, 1, 1, 0);
     }
@@ -1132,15 +1191,23 @@ function startGlobe(stage) {
   }, { threshold: 0 });
   seen.observe(section);
 
-  // Touching the globe: it gives a little and springs back, and a soft ring runs out over the dots.
-  // The stage lets pointers through, so the section hears them; only taps on (or near) the globe count.
-  section.addEventListener('pointerdown', (e) => {
-    if (reduceMotion || !visible || introAt == null) return;
+  // Clicking the globe dictates the line again: the words written in as it hears them, then the
+  // work, and the ring once it's done. Not while it's already hearing or working on it.
+  // The stage lets pointers through, so the section hears them; only clicks on (or near) the globe count.
+  const onGlobe = (e) => {
     const box = stage.getBoundingClientRect();
-    const dx = e.clientX - box.left - cx, dy = e.clientY - box.top - centreY * H;
-    if (Math.hypot(dx, dy) > D * 0.62) return;
-    bounceV += TOUCH.push;
-    if (ringAt == null || ringGain < 1) { ringAt = clock; ringGain = TOUCH.ring; ringSwell = TOUCH.swell; }
+    return Math.hypot(e.clientX - box.left - cx, e.clientY - box.top - centreY * H) <= D * 0.62;
+  };
+  section.addEventListener('pointermove', (e) => {
+    section.style.cursor = !reduceMotion && introAt != null && onGlobe(e) ? 'pointer' : '';
+  });
+  section.addEventListener('pointerdown', (e) => {
+    if (reduceMotion || !visible || introAt == null || !onGlobe(e)) return;
+    if (speechAt != null && !succeeded) return;   // already dictating
+    speechAt = Math.max(clock + 0.15, introAt + INTRO_LENGTH + 0.4);
+    succeeded = false;
+    needsSpeech = false;
+    showCaption(SPEECH.text.map(() => 0));
     kick();
   });
   new ResizeObserver(() => { layout(); kick(); }).observe(stage);

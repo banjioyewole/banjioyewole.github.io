@@ -28,6 +28,8 @@
   <!-- Only viewport-fit: no width, so phones still lay the page out 980px wide and scale it down.
        cover lets the sky reach under the notch in landscape; css/hero3d.css keeps the content clear of it. -->
   <meta name="viewport" content="viewport-fit=cover">
+  <!-- dark: the browser's own parts (persistent scroll bars, overscroll) drawn dark, to match the page -->
+  <meta name="color-scheme" content="dark">
   <script>
     // Which side the Dynamic Island is on in landscape: the top of the phone turned left (90) or right (270).
     (function () {
@@ -115,6 +117,12 @@
   <div w3-include-html="/views/movi_android_thin.html"></div>
 </div>
 
+<!-- new-modality: a full-height gap in the page, looking through to the redaction project globe -->
+<!-- data-hud: the app's labels (DICTATION, LISTENING, TRANSCRIBING) over the globe -->
+<section id="new_modality" class="redaction_window" aria-label="new-modality" data-hud>
+  <div w3-include-html="/views/new_modality_thin.html"></div>
+</section>
+
 <div class="flypost_universalis_background thin_man">
   <div w3-include-html="/views/flypost_universalis_thin.html"></div>
 </div>
@@ -122,12 +130,6 @@
 <div  class="myngo_project_background thin_man">
 <div w3-include-html="/views/myngo_project_thin.html"></div>
 </div>
-
-<!-- new-modality: a full-height gap in the page, looking through to the redaction project globe -->
-<!-- data-hud: the app's labels (DICTATION, LISTENING, TRANSCRIBING) over the globe -->
-<section id="new_modality" class="redaction_window" aria-label="new-modality" data-hud>
-  <div w3-include-html="/views/new_modality_thin.html"></div>
-</section>
 
 <div class="capstone_background thin_man">
   <div w3-include-html="/views/capstone_thin.html"></div>
