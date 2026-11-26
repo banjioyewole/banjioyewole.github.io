@@ -7,3 +7,15 @@
 - `make_font.py OUT.json [FONT.otf]` — builds the letter shapes for the 3D name
   (`assets/hero3d/hero_compact_text.json`) from an installed SF Compact Text Heavy Italic.
   Needs fonttools, uharfbuzz, opencv-python, numpy.
+
+# Serving this checkout on the LAN
+
+- `serve.py` — the site on port 8000, every interface, `Cache-Control: no-store`, and `/fps-log`
+  (the globe's `?fpslog`) printed to the log. The MDR kiosk iMac shows `/new-modality/` from here
+  (`http://DISCO-MAX.local:8000/new-modality/?lite&fpslog`) while it answers and banj.io hasn't
+  caught up; otherwise banj.io (mdr.lambda.group repo: `iMac/kiosk-launch.sh`).
+- `io.banj.site.plist` — keeps `serve.py` running (and starts it at login):
+  `cp tools/io.banj.site.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.banj.site.plist`.
+  macOS has to allow Python to read `~/Documents` first (System Settings → Privacy & Security →
+  Files and Folders, or Full Disk Access for `/opt/homebrew/bin/python3`); until then it hangs before
+  listening. Log: `~/Library/Logs/banj-site.log`.
