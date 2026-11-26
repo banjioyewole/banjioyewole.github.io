@@ -2,4 +2,5 @@
 .env
 env
 node_modules
+# macOS folder settings, in any folder
 .DS_Store
