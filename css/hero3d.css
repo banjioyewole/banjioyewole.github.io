@@ -1,5 +1,6 @@
 /* Live hero (stars, globules, name), and the static design if it can't run */
-html { background: #000; }
+/* color-scheme: the browser's own scroll bars (where they always show) dark, not white on the black page */
+html { background: #000; color-scheme: dark; }
 body.space { background: transparent; margin: 0; }
 
 /* The whole site fades in once the backdrop is ready (data-backdrop, js/backdrop.js), over the start
@@ -81,6 +82,43 @@ html[data-backdrop="live"] .hero3d-grain { display: block; }
 }
 html[data-backdrop="live"] #hero3d-name { visibility: visible; }
 html[data-backdrop="static"] #hero3d-name { display: none; }
+
+/* The last page: the name again (js/hero3d.js), on a canvas the same size as the hero's, so at the
+   foot of the page it stands where it did on arrival; the links under it. */
+.outro {
+  position: relative;
+  height: 100vh;
+  min-height: 520px;
+  overflow: hidden;
+}
+#hero3d-outro {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  display: block;
+  visibility: hidden;
+}
+html[data-backdrop="live"] #hero3d-outro { visibility: visible; }
+html[data-backdrop="static"] #hero3d-outro { display: none; }
+/* The links: VIEW RESUME's buttons on the landing page (views/index_thin.html, css/one.css), as they
+   are, in a row along the bottom with their text as far from it as VIEW RESUME's (51px). */
+.outro_links {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--u, 1px) * 51);
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 calc(var(--u, 1px) * 40);
+  padding: 0 16px;
+}
+.outro_links a { text-decoration: none; display: flex; flex-direction: column; }
+.outro_links .hNot { color: white; margin: 0; }
 
 /* Static design: wallpaper + flat name. The page stays black while the live hero gets its chance;
    js/backdrop.js shows this only if the hero can't run. Not displayed means not downloaded. */

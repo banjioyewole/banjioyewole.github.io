@@ -4,6 +4,8 @@
 // with the page. The name draws walls → film grain → white letter faces, so grain covers everything
 // except the faces. Touch screens move the globules as layers instead (js/blobs.js), with their own
 // grain layer between those and the name.
+// The last page (#outro) draws the same name again in a canvas of its own, rising into place as the
+// page reaches its foot, where it lands as it stood on arrival; its links are plain buttons under it.
 import * as THREE from 'three';
 import { FontLoader } from 'three/addons/FontLoader.js';
 import { TextGeometry } from 'three/addons/TextGeometry.js';
@@ -135,9 +137,12 @@ function createRenderer(canvas) {
   return renderer;
 }
 
-export async function initHero(canvas, nameCanvas, hero, { force = false, signal, onLive, onGiveUp }) {
+export async function initHero(canvas, nameCanvas, hero, { force = false, outro, signal, onLive, onGiveUp }) {
   const renderer = createRenderer(canvas);
   const nameRenderer = createRenderer(nameCanvas);
+  const outroCanvas = outro?.querySelector('canvas');
+  const outroRenderer = outroCanvas ? createRenderer(outroCanvas) : null;
+  const renderers = [renderer, nameRenderer, outroRenderer].filter(Boolean);
 
   // Giving up has to stop everything: hidden but still running, this costs almost as much as
   // showing it (measured on a Raspberry Pi 5: ~10fps while running, 70+ once truly stopped).
@@ -151,14 +156,14 @@ export async function initHero(canvas, nameCanvas, hero, { force = false, signal
     listeners.abort();
     resizeObserver?.disconnect();
     removeLayers();
-    for (const r of [renderer, nameRenderer]) {
+    for (const r of renderers) {
       r.dispose();
       r.forceContextLoss();   // releases the GPU memory now, not whenever GC gets to it
     }
     onGiveUp(reason);
   }
   signal?.addEventListener('abort', () => giveUp('load-timeout'), { once: true });
-  renderer.debug.onShaderError = nameRenderer.debug.onShaderError = (gl, program, vs, fs) => {
+  for (const r of renderers) r.debug.onShaderError = (gl, program, vs, fs) => {
     console.error('Live hero shader failed', gl.getProgramInfoLog(program), gl.getShaderInfoLog(fs));
     giveUp('shader-error');
   };
@@ -173,6 +178,8 @@ export async function initHero(canvas, nameCanvas, hero, { force = false, signal
     target.add(rim);
   }
 
+  // ?staff: an alternate version reading HIM / HIS DIVINE HOLY NETWORK VISION
+  const staff = new URLSearchParams(location.search).has('staff');
   const [blobs, fontJson] = await Promise.all([
     createBlobs(renderer, BASE),
     fetch(new URL('hero_compact_text.json', BASE)).then((r) => r.json())
@@ -225,8 +232,10 @@ export async function initHero(canvas, nameCanvas, hero, { force = false, signal
   const STRETCH_X = 1.01;
 
   // Fit a line of text into a box of the artwork: height sets the scale,
-  // and letter-spacing is solved so the width matches too.
-  function buildLine(str, box) {
+  // and letter-spacing is solved so the width matches too. With `tracking` (letter-spacing as a
+  // fraction of the size) the width alone sets the scale, and the line hangs from the box's top;
+  // add `fitHeight` to keep the height-set scale instead and centre the line in the box.
+  function buildLine(str, box, { tracking, fitHeight } = {}) {
     const chars = Array.from(str);
     const toSize = (units) => (units / font.data.resolution) * SIZE;
     // each letter's advance, plus the font's kerning with the letter after it (O–Y is the big one)
@@ -235,11 +244,22 @@ export async function initHero(canvas, nameCanvas, hero, { force = false, signal
     const ink = boxes.filter(Boolean);
     const E = EMBOLDEN;
     const yMin = Math.min(...ink.map((b) => b.min.y)) - E, yMax = Math.max(...ink.map((b) => b.max.y)) + E;
-    const k = (box.y1 - box.y0) / (yMax - yMin);
-    const kx = k * STRETCH_X;
     const lastAdv = adv.slice(0, -1).reduce((a, c) => a + c, 0);
     const w0 = lastAdv + (boxes[boxes.length - 1].max.x + E) - (boxes[0].min.x - E);
-    const extra = ((box.x1 - box.x0) / kx - w0) / (chars.length - 1);
+    let k, extra, x0 = box.x0;
+    if (tracking != null && fitHeight) {
+      k = (box.y1 - box.y0) / (yMax - yMin);
+      extra = tracking * SIZE;
+      x0 += ((box.x1 - box.x0) - k * STRETCH_X * (w0 + extra * (chars.length - 1))) / 2;
+    } else if (tracking == null) {
+      k = (box.y1 - box.y0) / (yMax - yMin);
+      extra = ((box.x1 - box.x0) / (k * STRETCH_X) - w0) / (chars.length - 1);
+    } else {
+      extra = tracking * SIZE;
+      k = (box.x1 - box.x0) / (STRETCH_X * (w0 + extra * (chars.length - 1)));
+    }
+    const kx = k * STRETCH_X;
+    const y1 = tracking == null || fitHeight ? box.y1 : box.y0 + k * (yMax - yMin);
 
     const depth = DEPTH_ART / k;
     const line = new THREE.Group();
@@ -261,16 +281,22 @@ export async function initHero(canvas, nameCanvas, hero, { force = false, signal
     });
     line.scale.set(kx, k, k);
     // artwork pixel space (y down) → group space centred on the artwork (y up)
-    line.position.set(box.x0 - ART_W / 2 - kx * (boxes[0].min.x - E), (ART_H / 2 - box.y1) - k * yMin, 0);
+    line.position.set(x0 - ART_W / 2 - kx * (boxes[0].min.x - E), (ART_H / 2 - y1) - k * yMin, 0);
     return { line, meshes, depth };
   }
 
-  const title = buildLine('BANJI OYEWOLE', ART.title);
-  const tagline = buildLine('SOFTWARE CHEF', ART.tagline);
+  const title = staff
+    ? buildLine('HIM', ART.title, { tracking: 0.04, fitHeight: true })
+    : buildLine('BANJI OYEWOLE', ART.title);
+  const tagline = staff
+    ? buildLine('HIS DIVINE HOLY NETWORK VISION', { ...ART.tagline, x0: ART.title.x0, x1: ART.title.x1 },
+      { tracking: 0.12 })
+    : buildLine('SOFTWARE CHEF', ART.tagline);
   text.add(title.line, tagline.line);
 
-  // colour the extrusion walls by x across the artwork, darker toward the back
   const tmp = new THREE.Color();
+
+  // colour the extrusion walls by x across the artwork, darker toward the back
   const v = new THREE.Vector3();
   text.updateMatrixWorld(true);
   for (const { meshes, depth } of [title, tagline]) {
@@ -295,13 +321,14 @@ export async function initHero(canvas, nameCanvas, hero, { force = false, signal
   const overhang = blobs.layered ? Math.ceil(SKY_OVERHANG / (window.visualViewport?.scale || 1)) : 0;
   canvas.style.top = `${-overhang}px`;
   canvas.style.height = `calc(100vh + ${2 * overhang}px)`;
-  let vw = 1, vh = 1, nameDrawnAt = null;
+  let vw = 1, vh = 1, nameDrawnAt = null, outroDrawnAt = null;
   function layout() {
     // the canvas is fixed to the viewport: globules stay behind the whole site
     vw = Math.max(1, canvas.clientWidth); vh = Math.max(1, canvas.clientHeight - 2 * overhang);
     renderer.setSize(vw, vh + 2 * overhang, false);
     nameRenderer.setSize(vw, vh, false);
-    nameDrawnAt = null;   // resizing wipes the canvas
+    outroRenderer?.setSize(vw, vh, false);
+    nameDrawnAt = outroDrawnAt = null;   // resizing wipes the canvases
     // text: same box as the old <img class="hero-transparent">: 80% wide (max 1440px),
     // centred horizontally, vertically centred at 45% of the hero (top: -10%; bottom: 0)
     textK = Math.min(vw * 0.8, 1440) / ART_W;
@@ -321,17 +348,24 @@ export async function initHero(canvas, nameCanvas, hero, { force = false, signal
     textCamera.position.set(0, textCenterY, textDist);
   }
 
+
   // ---------- Interaction / animation ----------
   // Scrolling: the name keeps facing the viewer, but the vanishing point stays put on the
   // screen while the hero scrolls away, so more of the rear extrusion is revealed.
-  let scrollOffset = 0;
-  const readScroll = () => { scrollOffset = Math.max(0, -hero.getBoundingClientRect().top); };
+  // The last page is the hero in reverse: its top's distance below the top of the screen, 0 at the
+  // foot of the page, where the name stands as it did on arrival.
+  let scrollOffset = 0, outroTop = Infinity;
+  const readScroll = () => {
+    scrollOffset = Math.max(0, -hero.getBoundingClientRect().top);
+    if (outro) outroTop = outro.getBoundingClientRect().top;
+  };
   let running = false;
   window.addEventListener('scroll', () => { readScroll(); if (reduceMotion && running) frame(); },
     { passive: true, signal: listeners.signal });
 
   const grain = createGrain(renderer, { sky: true });
   const nameGrain = createGrain(nameRenderer, { sky: false });   // the sky is already behind it
+  const outroGrain = outroRenderer && createGrain(outroRenderer, { sky: false });
   // with a mouse or trackpad, enough stars to land on the original density once zoomed
   const stars = createStars(renderer, { density: TOUCH ? 1 : STAR_ZOOM ** 2 });
   const clock = new THREE.Clock();
@@ -346,8 +380,11 @@ export async function initHero(canvas, nameCanvas, hero, { force = false, signal
   }
   function arrival(t) {
     if (reduceMotion) return 1;
-    const full = DEPTH_ART * textK, fullOnScreen = full / (textDist + full);
-    const onScreen = (STRETCH_START + (1 - STRETCH_START) * arrived(t)) * fullOnScreen;
+    return seenDepth(STRETCH_START + (1 - STRETCH_START) * arrived(t));
+  }
+  // The depth, as a fraction of the full run, that shows fraction f of the full run's length on screen.
+  function seenDepth(f) {
+    const full = DEPTH_ART * textK, onScreen = f * full / (textDist + full);
     // never exactly zero: a flat scale can't be inverted for lighting
     return Math.max(0.002, (onScreen * textDist / (1 - onScreen)) / full);
   }
@@ -379,19 +416,36 @@ export async function initHero(canvas, nameCanvas, hero, { force = false, signal
     // ---- the name: its canvas scrolls with the page, so its scroll is undone inside the canvas.
     // Only redrawn when something in it changes: the walls, or the grain's next jump. ----
     const grainDue = now - nameGrainAt >= 1000 / GRAIN_FPS;
+    if (grainDue) nameGrainAt = now;
     const arriving = !reduceMotion && t < STRETCH_DELAY + STRETCH_SECONDS + 0.1;
     if (text.visible && (arriving || grainDue || nameDrawnAt !== scrollOffset)) {
-      if (grainDue) nameGrainAt = now;
       nameDrawnAt = scrollOffset;
-      textCamera.setViewOffset(vw, vh, 0, textCenterY - scrollOffset, vw, vh);
-      nameRenderer.setClearColor(0x000000, 0);
-      nameRenderer.clear();
-      capMat.visible = false; wallMat.visible = true;
-      nameRenderer.render(textScene, textCamera);
-      nameGrain.render(now);
-      capMat.visible = true; wallMat.visible = false;
-      nameRenderer.render(textScene, textCamera);
+      drawName(nameRenderer, nameGrain, textCenterY - scrollOffset, now);
     }
+
+    // ---- the last page: the same, mirrored. Its canvas comes up from below with the page while the
+    // vanishing point stays put, so the name rises into place showing the tops of its walls, at the
+    // length they settle at, and lands face-on at the foot of the page. ----
+    const ov = outroTop / vh;
+    if (outroRenderer && ov < 1 && ov > -1 && (grainDue || outroDrawnAt !== outroTop)) {
+      outroDrawnAt = outroTop;
+      text.visible = true;
+      text.position.y = textCenterY - outroTop;
+      text.scale.z = textK;
+      drawName(outroRenderer, outroGrain, textCenterY + outroTop, now);
+    }
+  }
+
+  // walls → film grain → white letter faces, so the grain covers everything but the faces
+  function drawName(r, g, viewY, now) {
+    textCamera.setViewOffset(vw, vh, 0, viewY, vw, vh);
+    r.setClearColor(0x000000, 0);
+    r.clear();
+    capMat.visible = false; wallMat.visible = true;
+    r.render(textScene, textCamera);
+    g.render(now);
+    capMat.visible = true; wallMat.visible = false;
+    r.render(textScene, textCamera);
   }
 
   // Once live: is it actually fast enough? Skipped if the tab was hidden partway (no frames then).
@@ -424,7 +478,8 @@ export async function initHero(canvas, nameCanvas, hero, { force = false, signal
   // Compile in the background with a time limit, so a weak GPU can't hold the page up for minutes.
   // The clock starts here, once the assets are in: a slow network says nothing about the device.
   const compileStart = performance.now();
-  const compiled = Promise.all([blobs.compile(), stars.compile(), nameRenderer.compileAsync(textScene, textCamera), grain.compile(), nameGrain.compile()]);
+  const compiled = Promise.all([blobs.compile(), stars.compile(), nameRenderer.compileAsync(textScene, textCamera), grain.compile(), nameGrain.compile(),
+    outroRenderer?.compileAsync(textScene, textCamera), outroGrain?.compile()]);
   const limit = new Promise((resolve) => setTimeout(() => resolve('timeout'), COMPILE_BUDGET_MS));
   if (await (force ? compiled : Promise.race([compiled, limit])) === 'timeout') giveUp('compile-timeout');
   if (stopped) return;

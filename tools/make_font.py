@@ -1,5 +1,6 @@
-# Build a three.js typeface JSON of just the hero's letters, from SF Compact Text Heavy Italic,
-# with overlapping contours merged. Reads a locally installed copy of the font.
+# Build a three.js typeface JSON of just the hero's letters, from SF Compact Text Heavy Italic
+# (or FONT), with overlapping contours merged. Reads a locally installed copy of the font.
+# Usage: make_font.py OUT.json [FONT] [LINE ...]   (lines default to the name + every tagline)
 from fontTools.ttLib import TTFont
 from fontTools.pens.recordingPen import RecordingPen
 import numpy as np, cv2, json, sys
@@ -7,7 +8,7 @@ import uharfbuzz as hb
 
 SRC = sys.argv[2] if len(sys.argv) > 2 else '/Library/Fonts/SF-Compact-Text-HeavyItalic.otf'
 OUT = sys.argv[1]
-LINES = ("BANJI OYEWOLE", "SOFTWARE CHEF")
+LINES = tuple(sys.argv[3:]) or ("BANJI OYEWOLE", "SOFTWARE CHEF", "HIM", "HIS DIVINE HOLY NETWORK VISION")
 TEXT = " ".join(LINES)
 
 inst = TTFont(SRC)
@@ -97,7 +98,7 @@ for line in LINES:
         if k: kern[a + b] = k
 
 hh = inst['hhea']
-data = dict(glyphs=glyphs, kern=kern, familyName='SF Compact Text Heavy Italic (hero letters only)',
+data = dict(glyphs=glyphs, kern=kern, familyName=inst['name'].getDebugName(4) + ' (hero letters only)',
             ascender=hh.ascent, descender=hh.descent, underlinePosition=-150, underlineThickness=100,
             boundingBox=dict(xMin=-1500, yMin=-555, xMax=2500, yMax=2163), resolution=upm,
             original_font_information=dict(designer='Apple'))

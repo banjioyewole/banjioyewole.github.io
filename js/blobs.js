@@ -1,6 +1,7 @@
 // The four globules from the old wallpaper. They hold their composition and colours, and float up
 // as the page scrolls, each at its own rate as if at its own depth. Position comes directly from
 // the scroll offset, so scrolling back to the top returns them exactly to where they started.
+// Scrolled all the way down, copies of them that came up from below stand exactly there again.
 //
 // Rendering: a 2D signed-distance field of the outlines, with shading baked from the same shapes
 // inflated like balloons, so they read as rounded objects. It renders at reduced resolution into a
@@ -24,15 +25,19 @@ const RISE = { tl: 0.5, tr: 0.32, bl: 0.62, br: 0.24 };
 // More globules further down the page, reusing those shapes. Each passes through the middle of the
 // screen after scrolling `at` screenfuls: x is a fraction of the width from centre, size is relative
 // to the original shape, and mirror flips it so it doesn't read as a copy.
-// atBottom instead of at: it ends up centred on the screen's bottom edge when the page is scrolled
-// all the way down, so half of it shows. turn rotates it anticlockwise, in degrees.
+// fromBottom instead of at: it passes through the middle that many screenfuls before the page's
+// foot, so it's gone before the last page. turn rotates it anticlockwise, in degrees.
 const FURTHER_DOWN = [
   { shape: 'br', at: 2.5, x: -0.44, size: 1.5, rise: 0.3, mirror: true },
   { shape: 'tr', at: 5.5, x: 0.5, size: 0.8, rise: 0.26, mirror: true },
-  { shape: 'tl', at: 7, x: -0.5, size: 0.8, rise: 0.28, mirror: false },
-  { shape: 'extra', atBottom: true, x: 0.42, size: 0.8, rise: 0.3, mirror: false, turn: 90 }
+  // on the left, well clear of the returning top-right one, which comes up the right edge over the
+  // last few screens
+  { shape: 'extra', fromBottom: 4.5, x: -0.5, size: 0.8, rise: 0.3, mirror: false, turn: 90 }
 ];
-const NB = ORIGINALS + FURTHER_DOWN.length;
+// Then the four originals again, coming up from below at their own rates, so that scrolled all the
+// way down they stand exactly where they stood on arrival, around the last page's name.
+const RETURNS = ORIGINALS;
+const NB = ORIGINALS + FURTHER_DOWN.length + RETURNS;
 
 const VERT = /* glsl */`
 in vec3 position; in vec2 uv;
@@ -140,7 +145,8 @@ export async function createBlobs(renderer, baseUrl) {
   const baked = meta.blobs.slice(0, ATLAS_TILES), originals = baked.slice(0, ORIGINALS);
   const tileOf = (name) => baked.findIndex((b) => b.name === name);
   const shapes = [...originals.map((b, tile) => ({ tile, b, extraSize: 1, mirror: 1 })),
-    ...FURTHER_DOWN.map((e) => ({ tile: tileOf(e.shape), b: baked[tileOf(e.shape)], extraSize: e.size, mirror: e.mirror ? -1 : 1 }))];
+    ...FURTHER_DOWN.map((e) => ({ tile: tileOf(e.shape), b: baked[tileOf(e.shape)], extraSize: e.size, mirror: e.mirror ? -1 : 1 })),
+    ...originals.map((b, tile) => ({ tile, b, extraSize: 1, mirror: 1, returnOf: tile }))];
 
   // ---- baked outlines: one atlas, blobs side by side; red + green hold a 12-bit distance ----
   const img = await loadImage(new URL('sdf_atlas.png', baseUrl).href);
@@ -188,7 +194,8 @@ export async function createBlobs(renderer, baseUrl) {
     uBk: { value: shapes.map(() => new THREE.Vector4()) },
     uBkTile: { value: shapes.map((s) => s.tile) },
     uBkTurn: { value: [...originals.map(() => new THREE.Vector2(1, 0)),
-      ...FURTHER_DOWN.map((e) => new THREE.Vector2(Math.cos((e.turn || 0) * Math.PI / 180), Math.sin((e.turn || 0) * Math.PI / 180)))] },
+      ...FURTHER_DOWN.map((e) => new THREE.Vector2(Math.cos((e.turn || 0) * Math.PI / 180), Math.sin((e.turn || 0) * Math.PI / 180))),
+      ...originals.map(() => new THREE.Vector2(1, 0))] },
     uBkRange: { value: shapes.map((s) => s.b.range) },
     uBkSize: { value: shapes.map((s) => new THREE.Vector2(s.b.w, s.b.h)) },
     uSdf: { value: sdfTex },
@@ -230,13 +237,13 @@ export async function createBlobs(renderer, baseUrl) {
 
   // Where a globule's centre sits with the page scrolled by `offset`: CSS px, origin centre, y up
   function positionAt(index, offset) {
+    const { returnOf } = shapes[index];
     if (index < ORIGINALS) return { x: home[index].x, y: home[index].y + offset * RISE[shapes[index].b.name] };
+    // a returning original: home, less the rest of the page still to scroll
+    if (returnOf != null) return { x: home[returnOf].x, y: home[returnOf].y + (offset - maxScroll) * RISE[shapes[index].b.name] };
     const extra = FURTHER_DOWN[index - ORIGINALS];
-    const settlesAt = extra.atBottom ? maxScroll : extra.at * vh, settledY = extra.atBottom ? -vh / 2 : 0;
-    if (extra.atBottom) {   // undo the arrival zoom, so it still ends up where it's meant to
-      return { x: (extra.x * vw) / ARRIVAL_ZOOM, y: (offset - settlesAt) * extra.rise + centerY + (settledY - centerY) / ARRIVAL_ZOOM };
-    }
-    return { x: extra.x * vw, y: (offset - settlesAt) * extra.rise + settledY };
+    const settlesAt = extra.fromBottom != null ? maxScroll - extra.fromBottom * vh : extra.at * vh;
+    return { x: extra.x * vw, y: (offset - settlesAt) * extra.rise };
   }
 
   function transformAt({ index, w, h }, offset) {
@@ -256,7 +263,7 @@ export async function createBlobs(renderer, baseUrl) {
   pageObserver.observe(document.body);
 
   function bakeLayer(index) {
-    const extra = index < ORIGINALS ? null : FURTHER_DOWN[index - ORIGINALS];
+    const extra = index < ORIGINALS || shapes[index].returnOf != null ? null : FURTHER_DOWN[index - ORIGINALS];
     const { b, extraSize, mirror } = shapes[index], size = scale * extraSize;
     const turn = ((extra?.turn || 0) * Math.PI) / 180, cos = Math.abs(Math.cos(turn)), sin = Math.abs(Math.sin(turn));
     const w = Math.ceil((cos * b.w + sin * b.h) * size + 8), h = Math.ceil((sin * b.w + cos * b.h) * size + 8);

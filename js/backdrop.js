@@ -32,6 +32,7 @@ async function startLive() {
     if (attempt.signal.aborted) return;
     await initHero(document.getElementById('hero3d-canvas'), document.getElementById('hero3d-name'), document.getElementById('hero'), {
       force,
+      outro: document.getElementById('outro'),
       signal: attempt.signal,
       onLive: () => { clearTimeout(limit); setState('live'); },
       onGiveUp: (reason) => { clearTimeout(limit); setState('static', reason); }

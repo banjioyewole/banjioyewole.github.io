@@ -251,6 +251,39 @@ shade_tiles.append(np.round((np.clip(balloon_shading(sil), -1, 0.5) + 1) / 1.5 *
 meta.append(dict(name='extra', x=0, y=0, w=int(bw), h=int(bh), range=float(RANGE), rEq=float(np.sqrt(inside.sum() / np.pi))))
 texs.append(Image.fromarray(rgb.astype(np.uint8)).resize((512, 512), Image.LANCZOS))
 
+# ---- the top-right globule: drawn from its own image (tools/blob_tr.png) rather than the wallpaper.
+# Placed by its box in wallpaper px (left, top, width): where the wallpaper's one was. ----
+TR_BOX = (2819, -542, 1634)
+def from_image(path, width):
+    im = Image.open(path).convert('RGBA')
+    a = np.asarray(im)
+    ys, xs = np.nonzero(a[..., 3] > 8)
+    im = im.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
+    k = width / im.width
+    im = im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
+    a = np.asarray(im).astype(np.float32)
+    # its film grain smoothed away: the page lays its own over everything
+    rgb = cv2.bilateralFilter(cv2.GaussianBlur(a[..., :3], (0, 0), 3), 9, 30, 9)
+    return a[..., 3].astype(np.uint8), rgb
+i = [m['name'] for m in meta].index('tr')
+alpha, rgb = from_image(os.path.join(ROOT, 'tools/blob_tr.png'), TR_BOX[2])
+sil = np.pad(alpha, PAD_EXTRA)
+rgb = np.pad(rgb, ((PAD_EXTRA, PAD_EXTRA), (PAD_EXTRA, PAD_EXTRA), (0, 0)))
+idx = ndimage.distance_transform_edt(sil < 250, return_distances=False, return_indices=True)
+rgb = np.clip(rgb[idx[0], idx[1]], 0, 255).astype(np.uint8)
+inside = sil > 127
+sd = ndimage.distance_transform_edt(~inside) - ndimage.distance_transform_edt(inside)
+sd = cv2.GaussianBlur(sd.astype(np.float32), (0, 0), 2.5)
+tile = cv2.resize(sd, (TILE, TILE), interpolation=cv2.INTER_AREA)[::-1]
+bh, bw = sil.shape
+RANGE = max(bw, bh) * 0.25
+sdf_tiles[i] = np.round((np.clip(tile / RANGE, -1, 1) * 0.5 + 0.5) * 4095).astype(np.uint16)
+shade_tiles[i] = np.round((np.clip(balloon_shading(sil), -1, 0.5) + 1) / 1.5 * 255).astype(np.uint8)
+meta[i] = dict(name='tr', x=TR_BOX[0] - PAD_EXTRA, y=TR_BOX[1] - PAD_EXTRA, w=int(bw), h=int(bh),
+               range=float(RANGE), rEq=float(np.sqrt(inside.sum() / np.pi)))
+Image.fromarray(rgb).save(OUT + 'blob_tr.webp', quality=88, method=6)
+texs[i] = Image.fromarray(rgb).resize((512, 512), Image.LANCZOS)
+
 atlas = Image.new('RGB', (512 * len(texs), 512))
 for i, t in enumerate(texs): atlas.paste(t, (i * 512, 0))
 atlas.save(OUT + 'blob_color_atlas.webp', quality=88, method=6)
