@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" width="300" height="300">
+  <!-- The scroll-down arrow, redrawn from assets/animated-arrow.gif: the same chevron on the same 300px
+       canvas, bobbing on the GIF's 1.92s loop. The keyframes pass through the GIF's position in every one
+       of its 48 frames (25fps) and glide between them, so the timing matches but the motion is smooth. -->
+  <style>
+    .arrow { animation: bob 1.92s linear infinite; }
+    @keyframes bob {
+      0% { transform: translateY(0px); }
+      4.167% { transform: translateY(0px); }
+      6.25% { transform: translateY(1px); }
+      10.42% { transform: translateY(1px); }
+      12.5% { transform: translateY(2px); }
+      14.58% { transform: translateY(2px); }
+      16.67% { transform: translateY(3px); }
+      20.83% { transform: translateY(7px); }
+      22.92% { transform: translateY(10px); }
+      27.08% { transform: translateY(24px); }
+      29.17% { transform: translateY(28px); }
+      31.25% { transform: translateY(30px); }
+      37.5% { transform: translateY(33px); }
+      39.58% { transform: translateY(33px); }
+      41.67% { transform: translateY(34px); }
+      58.33% { transform: translateY(34px); }
+      60.42% { transform: translateY(33px); }
+      62.5% { transform: translateY(33px); }
+      68.75% { transform: translateY(30px); }
+      70.83% { transform: translateY(28px); }
+      72.92% { transform: translateY(24px); }
+      77.08% { transform: translateY(10px); }
+      79.17% { transform: translateY(7px); }
+      83.33% { transform: translateY(3px); }
+      85.42% { transform: translateY(2px); }
+      87.5% { transform: translateY(2px); }
+      89.58% { transform: translateY(1px); }
+      93.75% { transform: translateY(1px); }
+      95.83% { transform: translateY(0px); }
+      100% { transform: translateY(0px); }
+    }
+    @media (prefers-reduced-motion: reduce) { .arrow { animation: none; } }
+  </style>
+  <polyline class="arrow" points="107 112 159.5 164 212 112" fill="none" stroke="#fff"
+            stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
