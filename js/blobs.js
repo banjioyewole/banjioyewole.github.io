@@ -149,7 +149,7 @@ export async function createBlobs(renderer, baseUrl) {
     ...originals.map((b, tile) => ({ tile, b, extraSize: 1, mirror: 1, returnOf: tile }))];
 
   // ---- baked outlines: one atlas, blobs side by side; red + green hold a 12-bit distance ----
-  const img = await loadImage(new URL('sdf_atlas.png', baseUrl).href);
+  const img = await loadImage(new URL('sdf_atlas.webp', baseUrl).href);
   const cv = document.createElement('canvas');
   cv.width = img.width; cv.height = img.height;
   const cx = cv.getContext('2d', { willReadFrequently: true });

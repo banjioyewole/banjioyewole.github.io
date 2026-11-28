@@ -289,7 +289,7 @@ for i, t in enumerate(texs): atlas.paste(t, (i * 512, 0))
 atlas.save(OUT + 'blob_color_atlas.webp', quality=88, method=6)
 # 12-bit linear distances: red = high byte, green = low bits. Linear matters: the GPU blends
 # between texels, and blending a non-linear encoding would crease the edges at every texel.
-# Blue holds the baked shading.
+# Blue holds the baked shading. Lossless WebP: every byte must come back exact (js/blobs.js reads them through a canvas).
 q = np.hstack(sdf_tiles)
-Image.fromarray(np.dstack([q >> 4, (q & 15) << 4, np.hstack(shade_tiles)]).astype(np.uint8)).save(OUT + 'sdf_atlas.png', optimize=True)
+Image.fromarray(np.dstack([q >> 4, (q & 15) << 4, np.hstack(shade_tiles)]).astype(np.uint8)).save(OUT + 'sdf_atlas.webp', lossless=True, quality=100, method=6, exact=True)
 json.dump(dict(imageW=W0, imageH=H0, blobs=meta), open(OUT + 'blobs.json', 'w'), indent=1)
