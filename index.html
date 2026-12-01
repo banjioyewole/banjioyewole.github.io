@@ -197,7 +197,25 @@
               el.innerHTML = html[file] || '';
             });
           }
+          playVideosNearScreen();
         });
+      }
+      // The section videos are preload="none" with a poster, so the page doesn't pull every one of them
+      // at once (iOS autoplays muted video, and four together swamped the hero). Each one starts loading
+      // and playing when it comes within a screen of view, and pauses again once it leaves.
+      function playVideosNearScreen() {
+        var videos = document.querySelectorAll('video[data-autoplay]');
+        if (!('IntersectionObserver' in window)) {
+          videos.forEach(function (v) { v.play().catch(function () {}); });
+          return;
+        }
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (e) {
+            if (e.isIntersecting) e.target.play().catch(function () {});
+            else if (!e.target.paused) e.target.pause();
+          });
+        }, { rootMargin: '100% 0px' });
+        videos.forEach(function (v) { io.observe(v); });
       }
       includeHTML();
     </script>
