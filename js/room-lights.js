@@ -33,7 +33,7 @@ const current = { colors: stops(), count: 0, mix: 0 };
 // every frame (75 steps a second on the kiosk's tube): each stop is the colour CHROMATIC_SPREAD
 // further on than the one before, so the globe always holds several of the room's colours at once
 // and they stream across it. Linear light 0..1.
-const CHROMATIC_RATE = Number(new URLSearchParams(location.search).get('chromaticrate')) || 12;
+const CHROMATIC_RATE = Number(new URLSearchParams(location.search).get('chromaticrate')) || 1;
 const CHROMATIC_SPREAD = Number(new URLSearchParams(location.search).get('chromaticspread')) || 1;
 let chromatic = [];
 let chromaticPhase = 0;   // in colours: 2.5 is half-way from the third to the fourth
