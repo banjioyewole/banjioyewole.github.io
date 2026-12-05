@@ -28,10 +28,13 @@ const target = { colors: stops(), count: 0, intensity: 0 };
 // what's drawn, eased toward the target every frame
 const current = { colors: stops(), count: 0, mix: 0 };
 // HYPERCHROMATIC (Home Assistant's input_boolean.chromatic_mode, reported by the bridge): the colours of
-// XL ORB 1, NEW SILL, BIG GLOW and PONDERABLE in that order (every colour of a gradient light), the
-// whole screen running through them at CHROMATIC_RATE colours a second, eased from one to the next
-// every frame (75 steps a second on the kiosk's tube). Linear light 0..1.
+// XL ORB 1, NEW SILL, BIG GLOW and PONDERABLE in that order (every colour of a gradient light), laid
+// across the globe as a gradient that runs through them at CHROMATIC_RATE colours a second, moved on
+// every frame (75 steps a second on the kiosk's tube): each stop is the colour CHROMATIC_SPREAD
+// further on than the one before, so the globe always holds several of the room's colours at once
+// and they stream across it. Linear light 0..1.
 const CHROMATIC_RATE = Number(new URLSearchParams(location.search).get('chromaticrate')) || 12;
+const CHROMATIC_SPREAD = Number(new URLSearchParams(location.search).get('chromaticspread')) || 1;
 let chromatic = [];
 let chromaticPhase = 0;   // in colours: 2.5 is half-way from the third to the fourth
 
@@ -94,6 +97,9 @@ async function poll() {
   setTimeout(poll, delay);
 }
 
+// True while HYPERCHROMATIC is on (the page spreads the gradient across the globe then).
+export const chromaticOn = () => chromatic.length > 0;
+
 export function startRoomLights() {
   if (started) return;
   started = true;
@@ -131,12 +137,14 @@ export function updateRoomLights(dt) {
 export function setRoomUniforms(u, lag = 0) {
   if (chromatic.length) {
     const n = chromatic.length;
-    const at = (((chromaticPhase - lag * CHROMATIC_RATE) % n) + n) % n;
-    const i = Math.floor(at), f = at - i;
-    const a = chromatic[i], b = chromatic[(i + 1) % n];
-    // the whole screen one colour, blended in linear light so a fade doesn't dip through mud
-    u.roomLight.value[0].fromArray([0, 1, 2].map((c) => linearToSrgb(a[c] + (b[c] - a[c]) * f)));
-    u.roomCount.value = 1;
+    for (let s = 0; s < MAX_STOPS; s++) {
+      const at = (((chromaticPhase - lag * CHROMATIC_RATE + s * CHROMATIC_SPREAD) % n) + n) % n;
+      const i = Math.floor(at), f = at - i;
+      const a = chromatic[i], b = chromatic[(i + 1) % n];
+      // blended in linear light, so a fade doesn't dip through mud
+      u.roomLight.value[s].fromArray([0, 1, 2].map((c) => linearToSrgb(a[c] + (b[c] - a[c]) * f)));
+    }
+    u.roomCount.value = MAX_STOPS;
     u.roomMix.value = 1;
     return;
   }
@@ -147,14 +155,14 @@ export function setRoomUniforms(u, lag = 0) {
 
 // The tint, as MDR's CRT shader (web/shaders/crt.frag.glsl, room_gradient and apply_room_tint)
 // makes it: one stop per light across the screen, mostly left to right with a slight diagonal and
-// a slow drift; each lamp's hue stretched to full saturation and pulled toward the nearest primary
+// a slow drift (across roomBox: the whole canvas, or in HYPERCHROMATIC the globe's square); each lamp's hue stretched to full saturation and pulled toward the nearest primary
 // (the bulbs can't reach them), at full brightness whatever the lamp's. Here the globe is white,
 // so it multiplies a linear colour, before the output's colour space.
 export const roomTintChunk = /* glsl */`
   #define ROOM_STOPS ${MAX_STOPS}
   uniform vec3 roomLight[ROOM_STOPS];
   uniform float roomCount, roomMix, roomDrift;
-  uniform vec2 roomRes;
+  uniform vec4 roomBox;   // where the gradient runs, in drawing-buffer pixels: x, y (from the bottom), w, h
   vec3 roomGradient(float t) {
     if (roomCount < 1.5) return roomLight[0];
     if (roomCount < 2.5) return mix(roomLight[0], roomLight[1], t);
@@ -169,7 +177,7 @@ export const roomTintChunk = /* glsl */`
   }
   vec3 roomTint(vec3 col) {
     if (roomMix <= 0.0) return col;
-    vec2 uv = gl_FragCoord.xy / roomRes;
+    vec2 uv = (gl_FragCoord.xy - roomBox.xy) / roomBox.zw;
     float t = clamp(uv.x * 0.8 + (1.0 - uv.y) * 0.2 + roomDrift * roomMix, 0.0, 1.0);
     vec3 room = roomGradient(t);
     float hi = max(room.r, max(room.g, room.b));

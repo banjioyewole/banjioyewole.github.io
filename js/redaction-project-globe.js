@@ -12,7 +12,7 @@
 // leaves with the section's last screen. It renders only while
 // the section is on screen.
 import * as THREE from 'three';
-import { startRoomLights, updateRoomLights, setRoomUniforms, roomTintChunk, MAX_STOPS } from './room-lights.js';
+import { startRoomLights, updateRoomLights, setRoomUniforms, roomTintChunk, chromaticOn, MAX_STOPS } from './room-lights.js';
 
 const TAU = Math.PI * 2;
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -641,7 +641,7 @@ function startGlobe(stage) {
   // HYPERCHROMATIC by CHROMATIC_DOTS_LAG seconds
   const roomUniforms = () => ({
     roomLight: { value: Array.from({ length: MAX_STOPS }, () => new THREE.Vector3()) },
-    roomCount: { value: 0 }, roomMix: { value: 0 }, roomDrift: { value: 0 }, roomRes: { value: new THREE.Vector2(1, 1) },
+    roomCount: { value: 0 }, roomMix: { value: 0 }, roomDrift: { value: 0 }, roomBox: { value: new THREE.Vector4(0, 0, 1, 1) },
   });
   const room = roomUniforms(), dotRoom = roomUniforms();
   if (ROOM_LIGHTS) startRoomLights();
@@ -814,6 +814,14 @@ function startGlobe(stage) {
 
   // ---------- Layout ----------
   let W = 1, H = 1, pr = 1, D = 1, vfov = 20, centreY = 0.44, cx = 0.5;
+  const bufferSize = new THREE.Vector2(1, 1);
+  // The room's gradient runs across the whole canvas, as on the MDR site, but in HYPERCHROMATIC
+  // across the globe's own square, so all of its stops land on the globe (the dots keep the canvas).
+  function setRoomBox() {
+    const k = bufferSize.x / W, size = D * k;
+    if (chromaticOn()) room.roomBox.value.set(cx * k - size / 2, (1 - centreY) * H * k - size / 2, size, size);
+    else room.roomBox.value.set(0, 0, bufferSize.x, bufferSize.y);
+  }
   // the globe's size, across, in the middle of the screen (before any move aside for the write-up)
   const centredSize = () => Math.min(W * 0.5, H * 0.34) * (LITE ? LITE_SCALE : 1);
   function layout() {
@@ -823,8 +831,8 @@ function startGlobe(stage) {
     renderer.setPixelRatio(pr);
     renderer.setSize(W, H, false);
     for (const t of Object.values(targets)) t.setSize(Math.round(W * pr), Math.round(H * pr));
-    renderer.getDrawingBufferSize(room.roomRes.value);
-    dotRoom.roomRes.value.copy(room.roomRes.value);
+    renderer.getDrawingBufferSize(bufferSize);
+    dotRoom.roomBox.value.set(0, 0, bufferSize.x, bufferSize.y);
     placed = null;
     place();
   }
@@ -981,6 +989,7 @@ function startGlobe(stage) {
     clock += dt;
     roomMoving = ROOM_LIGHTS && updateRoomLights(dt || 0.016);
     setRoomUniforms(room);
+    setRoomBox();
     setRoomUniforms(dotRoom, CHROMATIC_DOTS_LAG);
     room.roomDrift.value = dotRoom.roomDrift.value = Math.sin(clock * 0.05 * Math.PI) * 0.06;
 
