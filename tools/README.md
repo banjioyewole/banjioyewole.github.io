@@ -10,10 +10,9 @@
 
 # Serving this checkout on the LAN
 
-- `serve.py` — the site on port 8000, every interface, `Cache-Control: no-store`, and `/fps-log`
+- `serve.py` — the site on port 6280 (not 8000 or 5000, which other dev servers grab), every interface, `Cache-Control: no-store`, and `/fps-log`
   (the globe's `?fpslog`) printed to the log. The MDR kiosk iMac shows `/new-modality/` from here
-  (`http://DISCO-MAX.local:8000/new-modality/?lite&fpslog`) while it answers and banj.io hasn't
-  caught up; otherwise banj.io (mdr.lambda.group repo: `iMac/kiosk-launch.sh`).
+  (`http://DISCO-MAX.local:6280/new-modality/?lite&fpslog`) whenever it answers; otherwise banj.io (mdr.lambda.group repo: `iMac/kiosk-launch.sh`).
 - `io.banj.site.plist` — keeps `serve.py` running (and starts it at login):
   `cp tools/io.banj.site.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.banj.site.plist`.
   macOS has to allow Python to read `~/Documents` first (System Settings → Privacy & Security →

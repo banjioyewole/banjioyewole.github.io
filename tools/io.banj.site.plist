@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Keeps tools/serve.py running on port 8000 (see tools/README.md). Install:
+<!-- Keeps tools/serve.py running on port 6280 (see tools/README.md). Install:
        cp tools/io.banj.site.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.banj.site.plist -->
 <plist version="1.0">
 <dict>

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The site, served from this checkout for phones and the MDR kiosk iMac on the LAN.
 
-    python3 tools/serve.py            # port 8000, every interface
+    python3 tools/serve.py            # port 6280, every interface
 
-Always port 8000, so a phone's bookmark keeps working. Every response says Cache-Control:
+Always port 6280, so a phone's bookmark keeps working: well clear of 8000 and 5000, which
+every other local dev server reaches for first (mdr.lambda.group's is on 6281). Every response says Cache-Control:
 no-store, because iOS Safari's soft reload otherwise keeps stale JS modules. GET /fps-log?...
 (the redaction project globe's ?fpslog) is printed to the log rather than 404'd.
 
@@ -18,7 +19,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PORT = int(os.environ.get("PORT", "8000"))
+PORT = int(os.environ.get("PORT", "6280"))
 
 
 class Handler(SimpleHTTPRequestHandler):
