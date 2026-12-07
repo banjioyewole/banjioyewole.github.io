@@ -52,7 +52,7 @@
   width: 100vw;
   height: 100vh;
   height: 100lvh;
-  background: #000;
+  background: var(--paper-bg);
   pointer-events: none;
 }
 
@@ -130,3 +130,13 @@
 .redaction_stage[data-lowres] .redaction_canvas {
   image-rendering: pixelated;
 }
+
+/* Light mode, on the kiosk when the room is lit near-white (js/room-lights.js): --paper, set by the
+   script, runs 0 (black) to 1 (paper) as it eases over. The canvas clears to the same paper; the
+   pictures of the line and the HUD's labels go from white to dark grey (and the amber one to brown). */
+:root {
+  --paper: 0;
+  --paper-bg: rgb(calc(237 * var(--paper)) calc(237 * var(--paper)) calc(235 * var(--paper)));
+}
+.redaction_line,
+.redaction_state img { filter: brightness(calc(1 - 0.8 * var(--paper))); }

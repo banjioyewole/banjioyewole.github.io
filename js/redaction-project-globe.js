@@ -12,7 +12,7 @@
 // leaves with the section's last screen. It renders only while
 // the section is on screen.
 import * as THREE from 'three';
-import { startRoomLights, updateRoomLights, setRoomUniforms, roomTintChunk, chromaticOn, MAX_STOPS } from './room-lights.js';
+import { startRoomLights, updateRoomLights, setRoomUniforms, roomTintChunk, chromaticOn, roomUniforms, roomPaper, PAPER_SRGB } from './room-lights.js';
 
 const TAU = Math.PI * 2;
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -639,11 +639,7 @@ function startGlobe(stage) {
 
   // the room's lights (see js/room-lights.js): the globe's, and the dots' own, which trail it in
   // HYPERCHROMATIC by CHROMATIC_DOTS_LAG seconds
-  const roomUniforms = () => ({
-    roomLight: { value: Array.from({ length: MAX_STOPS }, () => new THREE.Vector3()) },
-    roomCount: { value: 0 }, roomMix: { value: 0 }, roomDrift: { value: 0 }, roomBox: { value: new THREE.Vector4(0, 0, 1, 1) },
-  });
-  const room = roomUniforms(), dotRoom = roomUniforms();
+  const room = roomUniforms(THREE), dotRoom = roomUniforms(THREE);
   if (ROOM_LIGHTS) startRoomLights();
   const uniforms = {
     ...room,
@@ -810,6 +806,17 @@ function startGlobe(stage) {
     pass(blurMaterial, targets.tmp);
     u.src.value = targets.tmp.texture; u.axis.value.set(0, 1 / src.height); u.gain.value = gain;
     pass(blurMaterial, out);
+  }
+
+  // Light mode: the canvas clears to the paper (black to paper as it eases in), and the page round
+  // it and the pictures of text over it follow (--paper: css/redaction-project-globe.css).
+  const paperClear = new THREE.Color(0, 0, 0);
+  let paperShown = -1;
+  function setPaper(p) {
+    if (Math.abs(p - paperShown) < 0.002) return;
+    paperShown = p;
+    paperClear.setRGB(PAPER_SRGB[0] * p, PAPER_SRGB[1] * p, PAPER_SRGB[2] * p, THREE.SRGBColorSpace);
+    document.documentElement.style.setProperty('--paper', p.toFixed(3));
   }
 
   // ---------- Layout ----------
@@ -988,9 +995,12 @@ function startGlobe(stage) {
     place(dt);
     clock += dt;
     roomMoving = ROOM_LIGHTS && updateRoomLights(dt || 0.016);
-    setRoomUniforms(room);
+    // Light mode (the room lit near-white: js/room-lights.js) only where the picture is drawn
+    // straight to the screen (lite, so the kiosk): the full look's blur and lens are made for black.
+    setRoomUniforms(room, 0, LITE);
     setRoomBox();
-    setRoomUniforms(dotRoom, CHROMATIC_DOTS_LAG);
+    setRoomUniforms(dotRoom, CHROMATIC_DOTS_LAG, LITE);
+    if (LITE) setPaper(roomPaper());
     room.roomDrift.value = dotRoom.roomDrift.value = Math.sin(clock * 0.05 * Math.PI) * 0.06;
 
     // ----- the timeline -----
@@ -1120,6 +1130,7 @@ function startGlobe(stage) {
     // ----- draw -----
     if (LITE) {
       renderer.setRenderTarget(null);
+      renderer.setClearColor(paperClear, 1);
       renderer.clear();
       if (KNOB('dots')) renderer.render(dotsScene, camera);
       renderer.clearDepth();
