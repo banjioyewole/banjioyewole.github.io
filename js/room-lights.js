@@ -337,7 +337,7 @@ export const roomTintChunk = /* glsl */`
   void roomGlobeAt(vec3 p) {
     float r = length(p);
     roomTheta = dot(p.xz, p.xz) < 1e-6 ? stripFace : atan(p.z, p.x);
-    roomPoleK = smoothstep(0.82, 0.97, abs(p.y) / max(r, 1e-4));
+    roomPoleK = smoothstep(0.93, 0.995, abs(p.y) / max(r, 1e-4));
   }
   vec3 roomGradient(float t) {
     if (roomCount < 1.5) return roomLight[0];
