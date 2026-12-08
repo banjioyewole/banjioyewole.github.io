@@ -12,7 +12,7 @@
 // leaves with the section's last screen. It renders only while
 // the section is on screen.
 import * as THREE from 'three';
-import { startRoomLights, updateRoomLights, setRoomUniforms, roomTintChunk, chromaticOn, roomUniforms, roomPaper, PAPER_SRGB } from './room-lights.js';
+import { startRoomLights, updateRoomLights, setRoomUniforms, setGlobeView, roomTintChunk, chromaticOn, roomUniforms, roomPaper, PAPER_SRGB } from './room-lights.js';
 
 const TAU = Math.PI * 2;
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -44,8 +44,6 @@ const ROOM_LIGHTS = params.has('lights') ? params.get('lights') !== '0' : LITE;
 // (data-lowres, in pixels; /new-modality/ asks for 200), or ?lowres=N; 0 is off. Never more
 // pixels than it would otherwise have. The line and the HUD's labels are images in the page over
 // the canvas, so they stay sharp.
-// In HYPERCHROMATIC the dots behind the globe show the colours this many seconds late (?chromaticlag=).
-const CHROMATIC_DOTS_LAG = Number(params.get('chromaticlag') ?? 0.25);
 const lowresFor = (section) => Math.max(0, Number(params.get('lowres') ?? section.dataset.lowres) || 0);
 
 // ---------- From GlobeScene.swift (numbers read out of assets/redaction-project.blend) ----------
@@ -502,8 +500,8 @@ const inkFragment = /* glsl */`
     float d = ahead > 0.0 ? ahead / ${WAVE.lead.toFixed(3)} : -ahead / ${WAVE.tail.toFixed(3)};
     float k = waveDepth * onSphere * (1.0 - smoothstep(0.0, 1.0, d));
     vec3 c = vec3(1.0 - k);
-    // HYPERCHROMATIC's strip, laid round the globe by longitude (js/room-lights.js)
-    if (stripOn > 0.5) roomPhi = roomGlobePhi(p, eyeG, rightG);
+    // HYPERCHROMATIC's colours, painted round the globe (js/room-lights.js)
+    if (stripOn > 0.5) roomGlobeAt(p);
     // Shaded as the sphere is at the point seen through this one, so a strut stays flat ink and the
     // arrow takes the light of the globe behind it.
     vec3 ray = normalize(p - eyeG);
@@ -639,8 +637,7 @@ function startGlobe(stage) {
   const lean = new THREE.Group(), globe = new THREE.Group(), spinner = new THREE.Group();
   scene.add(lean); lean.add(globe); globe.add(spinner);
 
-  // the room's lights (see js/room-lights.js): the globe's, and the dots' own, which trail it in
-  // HYPERCHROMATIC by CHROMATIC_DOTS_LAG seconds
+  // the room's lights (see js/room-lights.js): the globe's, and the dots' own (across the canvas)
   const room = roomUniforms(THREE), dotRoom = roomUniforms(THREE);
   if (ROOM_LIGHTS) startRoomLights();
   const uniforms = {
@@ -999,9 +996,9 @@ function startGlobe(stage) {
     roomMoving = ROOM_LIGHTS && updateRoomLights(dt || 0.016);
     // Light mode (the room lit near-white: js/room-lights.js) only where the picture is drawn
     // straight to the screen (lite, so the kiosk): the full look's blur and lens are made for black.
-    setRoomUniforms(room, 0, LITE);
+    setRoomUniforms(room, LITE);
     setRoomBox();
-    setRoomUniforms(dotRoom, CHROMATIC_DOTS_LAG, LITE);
+    setRoomUniforms(dotRoom, LITE);
     if (LITE) setPaper(roomPaper());
     room.roomDrift.value = dotRoom.roomDrift.value = Math.sin(clock * 0.05 * Math.PI) * 0.06;
 
@@ -1125,6 +1122,7 @@ function startGlobe(stage) {
     const radius = grown * size;
     uniforms.eyeG.value.copy(camera.position).applyMatrix4(uniforms.globeFromWorld.value);
     uniforms.rightG.value.setFromMatrixColumn(camera.matrixWorld, 0).transformDirection(uniforms.globeFromWorld.value);
+    if (ROOM_LIGHTS) setGlobeView(uniforms.eyeG.value, uniforms.rightG.value);
     tmpV.set(0, 0, 0).addScaledVector(camUp, 1.4 * radius).addScaledVector(camBack, 0.7 * radius);
     uniforms.lampG.value.copy(tmpV).applyMatrix4(uniforms.globeFromWorld.value);
     uniforms.overlayFromWorld.value.copy(overlay.matrixWorld).invert();

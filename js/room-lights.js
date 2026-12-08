@@ -35,32 +35,29 @@ const current = { colors: stops(), count: 0, mix: 0 };
 let lampColors = [];
 let chromaticSwitch = false;   // Home Assistant's input_boolean.chromatic_mode
 
-// ---------- HYPERCHROMATIC: a strip of the room's colours, sliding round the globe ----------
-// A strip of colour stops, one colour apart, laid round the globe and sliding the way the globe
-// turns (right to left across its face) at CHROMATIC_RATE colours a second, CHROMATIC_SPAN colours
-// across the face at once. Each colour is blended over its neighbours either side (a cubic
-// B-spline), so there are no seams between stops. On the globe it runs by longitude round the
-// spin axis, so the colours wrap round the sphere and bunch toward its edges as the struts do;
-// the dots behind take the same strip flat across the screen, right to left.
-// New colours join at the back of the strip (round the globe's right edge, out of sight) and
-// travel all the way across, so a change in the room shows up as new colours coming in, never as
-// the globe changing colour where it stands. The strip is built only just ahead: one colour waits
-// beyond the ones the blend reaches. When the next is needed it is taken from the lamps in turn,
-// as they are at that moment, whatever has changed since.
-//
-// Strip coordinates: stop k sits at k; newer stops have higher k. The face's right edge shows
-// stripHead, its left edge stripHead - CHROMATIC_SPAN, and stripHead rises at CHROMATIC_RATE.
-const CHROMATIC_RATE = Number(params.get('chromaticrate')) || 1;
-const CHROMATIC_SPAN = Math.max(1, Number(params.get('chromaticspan')) || 3);
-// Stops the shader takes: the span, the one entering, and the two either side the blend reaches.
-// Must be known when the shaders are built, so it comes from the span (a page parameter).
-export const STRIP_STOPS = Math.ceil(CHROMATIC_SPAN) + 5;
-// The dots trail the globe by up to this many seconds (the page passes its lag to setRoomUniforms).
-const MAX_LAG_SECONDS = 2;
-let strip = [];          // colours, linear; strip[0] is stop stripBase
-let stripBase = 0;
-let stripHead = 0;
-let lampTurn = 0;        // which lamp colour is taken next
+// ---------- HYPERCHROMATIC: the room's colours painted round the globe ----------
+// The globe carries SLOTS colour slots round its spin axis, fixed to its surface, so they turn with
+// it (a turn a minute, right to left across its face) and a colour stays the same all the way across
+// the face. Colours are written two slots at a time (COLORS_ROUND colours round the globe, three
+// across the face) and blended over neighbouring slots (a cubic B-spline), so there are no seams.
+// A pair is given a new colour only when its middle passes the very back of the globe, out of
+// sight; the blend reaches at most 75° either side of it, so the face (±90° of the eye) never sees
+// a change happen. The new colour comes round the right edge as the globe turns. It is taken from
+// the lamps in turn, as they are at that moment, so after the room changes the old colours stay on
+// the globe until they have gone round the back.
+// Near the poles every slot meets; there the colours blend into one, the average of them all, eased
+// slowly so a pair changing round the back only nudges it.
+// The dots behind take the face's colours across the screen: the right edge of the screen the
+// globe's right edge, the left its left.
+export const SLOTS = 12;
+const COLORS_ROUND = SLOTS / 2;
+const SLOT_ANGLE = (2 * Math.PI) / SLOTS;
+const POLE_SECONDS = 4;
+let slots = null;                       // linear colours, slot j centred at (j + 0.5) * SLOT_ANGLE
+let pairWas = new Array(COLORS_ROUND).fill(null);
+let face = 0, faceDir = 1;              // the globe's longitude facing the eye, and which way is right
+const pole = [1, 1, 1];
+let lampTurn = 0;                       // which lamp colour is taken next
 
 const stripOn = () => chromaticSwitch && lampColors.length > 0;
 
@@ -69,24 +66,32 @@ function nextLampColor() {
   lampTurn = (lampTurn + 1) % 1e6;
   return c.slice();
 }
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-function stepStrip(dt) {
-  if (!strip.length) {
-    // just switched on: the globe starts covered, then the strip moves on from there
-    stripBase = 0;
-    stripHead = CHROMATIC_SPAN;
-    lampTurn = 0;
+// Where the camera is, in the globe's own frame (its y the spin axis): the eye, and the camera's
+// right. The page calls this every frame; pairs that have just passed the back get new colours.
+export function setGlobeView(eye, right) {
+  face = Math.atan2(eye.z, eye.x);
+  faceDir = wrapAngle(Math.atan2(right.z, right.x) - face) >= 0 ? 1 : -1;
+  if (!stripOn()) { slots = null; return; }
+  if (!slots) {
+    slots = [];
+    for (let k = 0; k < COLORS_ROUND; k++) { const c = nextLampColor(); slots.push(c, c.slice()); }
+    for (let i = 0; i < 3; i++) pole[i] = slots.reduce((sum, c) => sum + c[i], 0) / SLOTS;
+    pairWas.fill(null);
   }
-  stripHead += Math.max(0, dt || 0) * CHROMATIC_RATE;
-  // one colour waiting beyond the newest the blend reaches
-  const want = Math.floor(stripHead) + 3;
-  while (stripBase + strip.length - 1 < want) strip.push(nextLampColor());
-  // and nothing kept that has gone off the right edge, even for the dots' lag
-  const oldest = Math.floor(stripHead - CHROMATIC_SPAN - MAX_LAG_SECONDS * CHROMATIC_RATE) - 3;
-  while (strip.length > 1 && stripBase < oldest) { strip.shift(); stripBase++; }
+  const back = face + Math.PI;
+  for (let k = 0; k < COLORS_ROUND; k++) {
+    const rel = wrapAngle((2 * k + 1) * SLOT_ANGLE - back);
+    const was = pairWas[k];
+    if (was !== null && Math.abs(rel) < Math.PI / 2 && Math.abs(was) < Math.PI / 2 && Math.sign(rel) !== Math.sign(was)) {
+      const c = nextLampColor();
+      slots[2 * k] = c;
+      slots[2 * k + 1] = c.slice();
+    }
+    pairWas[k] = rel;
+  }
 }
-
-const stripAt = (k) => strip[Math.max(0, Math.min(strip.length - 1, k - stripBase))];
 
 // ---------- Light mode: the page goes light when the room is lit near-white ----------
 // A lamp colour counts as near-white in either of two ways (written up in mdr.lambda.group's
@@ -229,11 +234,13 @@ export function updateRoomLights(dt) {
   paper = Math.abs(dp) < 1e-3 ? pt : paper + dp * (1 - Math.exp(-step / (PAPER_SECONDS / 3)));
   let moving = paper !== pt;
 
-  if (stripOn()) {   // moving every frame
-    stepStrip(dt);
+  if (stripOn()) {   // turning with the globe, every frame
+    if (slots) {
+      const k = 1 - Math.exp(-step / POLE_SECONDS);
+      for (let i = 0; i < 3; i++) pole[i] += (slots.reduce((sum, c) => sum + c[i], 0) / SLOTS - pole[i]) * k;
+    }
     return true;
   }
-  strip = [];
   const colorK = 1 - Math.exp(-step / FADE_SECONDS);
   for (let i = 0; i < MAX_STOPS; i++) {
     for (let c = 0; c < 3; c++) {
@@ -251,19 +258,16 @@ export function updateRoomLights(dt) {
 }
 
 // Fills the shader chunk's uniforms. The lamps' gradient: colours gamma-encoded sRGB 0..1, as MDR's
-// shader takes them. The strip: linear (the shader blends it in linear light).
-// `lag` (seconds): in HYPERCHROMATIC, where the strip was that long ago (the dots trail the globe).
+// shader takes them. The globe's slots and the pole: linear (the shader blends them in linear light).
 // `paperOn`: whether this surface takes part in light mode (only where the page draws straight to
 // the screen; see the page).
-export function setRoomUniforms(u, lag = 0, paperOn = true) {
+export function setRoomUniforms(u, paperOn = true) {
   u.paper.value = paperOn ? paper : 0;
-  if (stripOn() && strip.length) {
-    const head = stripHead - Math.min(lag, MAX_LAG_SECONDS) * CHROMATIC_RATE;
-    // stop j is stripAt(top - j): the newest the blend reaches first, older after it
-    const top = Math.floor(head) + 2;
-    for (let j = 0; j < STRIP_STOPS; j++) u.stripLight.value[j].fromArray(stripAt(top - j));
-    u.stripOffset.value = top - head;
-    u.stripSpan.value = CHROMATIC_SPAN;
+  if (stripOn() && slots) {
+    for (let j = 0; j < SLOTS; j++) u.stripLight.value[j].fromArray(slots[j]);
+    u.stripPole.value.fromArray(pole);
+    u.stripFace.value = face;
+    u.stripDir.value = faceDir;
     u.stripOn.value = 1;
     u.roomMix.value = 1;
     return;
@@ -280,8 +284,9 @@ export function roomUniforms({ Vector3, Vector4 }) {
   return {
     roomLight: { value: Array.from({ length: MAX_STOPS }, () => new Vector3()) },
     roomCount: { value: 0 }, roomMix: { value: 0 }, roomDrift: { value: 0 }, roomBox: { value: new Vector4(0, 0, 1, 1) },
-    stripLight: { value: Array.from({ length: STRIP_STOPS }, () => new Vector3()) },
-    stripOn: { value: 0 }, stripOffset: { value: 0 }, stripSpan: { value: CHROMATIC_SPAN },
+    stripLight: { value: Array.from({ length: SLOTS }, () => new Vector3()) },
+    stripPole: { value: new Vector3(1, 1, 1) },
+    stripOn: { value: 0 }, stripFace: { value: 0 }, stripDir: { value: 1 },
     rightG: { value: new Vector3(1, 0, 0) },   // the camera's right, in the globe's own frame (the ink sets it)
     paper: { value: 0 },
   };
@@ -297,43 +302,42 @@ const PAPER_LINEAR = PAPER_SRGB.map(srgbToLinear);
 const INK = 0.06;
 const INK_FULL = 0.8;
 
-// The strip's colour at t (0 where colours come in, 1 where they leave): stop j at local position
-// j, each weighted by a cubic B-spline of its distance, so every colour blends over the two stops
-// either side. Written out a stop at a time, every index fixed and no branch: looping over a
-// uniform array by a changing index halved the kiosk Pi's frame rate.
-const stripTerms = Array.from({ length: STRIP_STOPS }, (_, j) =>
-  `x = abs(local - ${j}.0); a = max(0.0, 2.0 - x); b = max(0.0, 1.0 - x); c += stripLight[${j}] * (a * a * a - 4.0 * b * b * b);`).join('\n    ');
+// The slots' colour at globe longitude theta: slot j centred at slot position j, each weighted by a
+// cubic B-spline of its distance round the circle, so every colour blends over the two slots either
+// side. Written out a slot at a time, every index fixed and no branch: looping over a uniform
+// array by a changing index halved the kiosk Pi's frame rate.
+const slotTerms = Array.from({ length: SLOTS }, (_, j) =>
+  `x = abs(mod(at - ${j}.0 + ${SLOTS / 2}.0, ${SLOTS}.0) - ${SLOTS / 2}.0); a = max(0.0, 2.0 - x); b = max(0.0, 1.0 - x); c += stripLight[${j}] * (a * a * a - 4.0 * b * b * b);`).join('\n    ');
 
 // The tint, as MDR's CRT shader (web/shaders/crt.frag.glsl, room_gradient and apply_room_tint)
 // makes it: one stop per light across the screen, mostly left to right with a slight diagonal and
 // a slow drift (across roomBox: the whole canvas); each lamp's colour as it reports it
-// (ROOM_SATURATION below), at full brightness whatever the lamp's. In HYPERCHROMATIC the strip
-// instead: round the globe by longitude where the shader sets roomPhi (the struts and arrow),
-// otherwise right to left across roomBox at the same slight diagonal. Here the globe is white, so
-// it multiplies a linear colour, before the output's colour space.
+// (ROOM_SATURATION below), at full brightness whatever the lamp's. In HYPERCHROMATIC the globe's
+// slots instead: by longitude where the shader sets roomTheta (the struts and arrow), otherwise the
+// face's colours across roomBox, right edge to right edge. Here the globe is white, so it multiplies
+// a linear colour, before the output's colour space.
 // In light mode (paper) the picture is redrawn as ink on paper: black becomes the paper, and a
 // colour becomes that far (by its brightness, as the eye sees it) from the paper toward ink of the
 // room's colour, so a lit strut is dark ink and a dim dot a pale one.
 export const roomTintChunk = /* glsl */`
   #define ROOM_STOPS ${MAX_STOPS}
-  #define STRIP_STOPS ${STRIP_STOPS}
+  #define SLOTS ${SLOTS}
   uniform vec3 roomLight[ROOM_STOPS];
   uniform float roomCount, roomMix, roomDrift;
   uniform vec4 roomBox;   // where the gradient runs, in drawing-buffer pixels: x, y (from the bottom), w, h
-  uniform vec3 stripLight[STRIP_STOPS];   // linear; the newest at the left edge
-  uniform float stripOn, stripOffset, stripSpan;
+  uniform vec3 stripLight[SLOTS];   // linear; slot j centred at longitude (j + 0.5) of a slot
+  uniform vec3 stripPole;           // linear; what the slots blend into at the poles
+  uniform float stripOn, stripFace, stripDir;   // the longitude facing the eye; +1 or -1, which way is right
   uniform float paper;
-  // Set by a shader that lays the strip round the globe (see roomGlobePhi): the angle round the spin
-  // axis from the side facing the eye, +pi/2 the globe's right edge, -pi/2 its left. 9: not set.
-  float roomPhi = 9.0;
-  // That angle for a point p in the globe's own frame, its y the spin axis, given the eye and the
-  // camera's right in the same frame.
-  float roomGlobePhi(vec3 p, vec3 eye, vec3 right) {
-    vec2 q = p.xz;
-    if (dot(q, q) < 1e-6) return 0.0;   // on the axis: as if facing the eye
-    vec2 e = normalize(eye.xz), r = normalize(right.xz);
-    q = normalize(q);
-    return atan(dot(q, r), dot(q, e));
+  // Set by a shader that paints the slots onto the globe (see roomGlobeAt): a point's longitude in
+  // the globe's own frame, and how near a pole it is (0 to 1). roomTheta 99: not set.
+  float roomTheta = 99.0;
+  float roomPoleK = 0.0;
+  // Sets them for a point p in the globe's own frame, its y the spin axis.
+  void roomGlobeAt(vec3 p) {
+    float r = length(p);
+    roomTheta = dot(p.xz, p.xz) < 1e-6 ? stripFace : atan(p.z, p.x);
+    roomPoleK = smoothstep(0.82, 0.97, abs(p.y) / max(r, 1e-4));
   }
   vec3 roomGradient(float t) {
     if (roomCount < 1.5) return roomLight[0];
@@ -347,24 +351,21 @@ export const roomTintChunk = /* glsl */`
     if (s < 2.0) return mix(roomLight[1], roomLight[2], s - 1.0);
     return mix(roomLight[2], roomLight[3], s - 2.0);
   }
-  vec3 stripColor(float t) {
-    float local = stripOffset + t * stripSpan;
+  vec3 slotColor(float theta) {
+    float at = theta / ${(2 * Math.PI / SLOTS).toFixed(7)} - 0.5;
     vec3 c = vec3(0.0);
     float x, a, b;
-    ${stripTerms}
-    // (the B-spline's 1/6, once) and back to gamma-encoded, as the lamps' gradient is, for the
-    // shared steps below
-    return pow(max(c / 6.0, 0.0), vec3(1.0 / 2.2));
+    ${slotTerms}
+    return c / 6.0;   // the B-spline's 1/6, once
   }
-  // The strip at screen position t, or round the globe where roomPhi is set: across its face from
-  // the right edge (t 0, colours coming in) to the left (t 1, going out), and round the back a
-  // blend from the colour going out to the one coming in, so the far side of the pole has no seam.
+  // The slots' colour here, gamma-encoded as the lamps' gradient is, for the shared steps below: on
+  // the globe at roomTheta, blending into the pole colour near the poles; elsewhere the face's
+  // colours across the screen, t 0 its right edge and 1 its left.
   vec3 roomStrip(float t) {
-    const float HALF_PI = 1.5707963;
-    if (roomPhi > 8.0) return stripColor(t);
-    if (abs(roomPhi) <= HALF_PI) return stripColor((HALF_PI - roomPhi) / 3.1415927);
-    float s = roomPhi < 0.0 ? (-HALF_PI - roomPhi) / 3.1415927 : 1.0 - (roomPhi - HALF_PI) / 3.1415927;
-    return mix(stripColor(1.0), stripColor(0.0), smoothstep(0.0, 1.0, s));
+    vec3 c;
+    if (roomTheta > 90.0) c = slotColor(stripFace + stripDir * (1.5707963 - t * 3.1415927));
+    else c = mix(slotColor(roomTheta), stripPole, roomPoleK);
+    return pow(max(c, 0.0), vec3(1.0 / 2.2));
   }
   // The room's colour here as a linear multiplier (white when there's no room to show).
   vec3 roomColor() {
