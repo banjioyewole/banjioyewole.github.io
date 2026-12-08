@@ -481,7 +481,7 @@ const gapChunk = /* glsl */`
 
 const inkFragment = /* glsl */`
   uniform float inkGain, waveFront, waveDepth;
-  uniform vec3 eyeG, lampG;
+  uniform vec3 eyeG, lampG, rightG;
   varying vec3 vP;
   ${roomTintChunk}
   #ifdef CUT
@@ -502,6 +502,8 @@ const inkFragment = /* glsl */`
     float d = ahead > 0.0 ? ahead / ${WAVE.lead.toFixed(3)} : -ahead / ${WAVE.tail.toFixed(3)};
     float k = waveDepth * onSphere * (1.0 - smoothstep(0.0, 1.0, d));
     vec3 c = vec3(1.0 - k);
+    // HYPERCHROMATIC's strip, laid round the globe by longitude (js/room-lights.js)
+    if (stripOn > 0.5) roomPhi = roomGlobePhi(p, eyeG, rightG);
     // Shaded as the sphere is at the point seen through this one, so a strut stays flat ink and the
     // arrow takes the light of the globe behind it.
     vec3 ray = normalize(p - eyeG);
@@ -1122,6 +1124,7 @@ function startGlobe(stage) {
     uniforms.globeFromWorld.value.copy(spinner.matrixWorld).invert();
     const radius = grown * size;
     uniforms.eyeG.value.copy(camera.position).applyMatrix4(uniforms.globeFromWorld.value);
+    uniforms.rightG.value.setFromMatrixColumn(camera.matrixWorld, 0).transformDirection(uniforms.globeFromWorld.value);
     tmpV.set(0, 0, 0).addScaledVector(camUp, 1.4 * radius).addScaledVector(camBack, 0.7 * radius);
     uniforms.lampG.value.copy(tmpV).applyMatrix4(uniforms.globeFromWorld.value);
     uniforms.overlayFromWorld.value.copy(overlay.matrixWorld).invert();

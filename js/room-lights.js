@@ -35,22 +35,26 @@ const current = { colors: stops(), count: 0, mix: 0 };
 let lampColors = [];
 let chromaticSwitch = false;   // Home Assistant's input_boolean.chromatic_mode
 
-// ---------- HYPERCHROMATIC: a strip of the room's colours, sliding across the globe ----------
-// A strip of colour stops, one colour apart, slides across the globe from left to right at
-// CHROMATIC_RATE colours a second, CHROMATIC_SPAN colours across the globe at once, blended in
-// between. New colours join at the back of the strip (the left, off the globe) and travel all the
-// way across, so a change in the room shows up as new colours coming in, never as the globe
-// changing colour where it stands. The strip is built only just ahead: one colour waits off the
-// left edge (two at most). When the next is needed it is taken from the lamps in turn, as they
-// are at that moment, whatever has changed since.
+// ---------- HYPERCHROMATIC: a strip of the room's colours, sliding round the globe ----------
+// A strip of colour stops, one colour apart, laid round the globe and sliding the way the globe
+// turns (right to left across its face) at CHROMATIC_RATE colours a second, CHROMATIC_SPAN colours
+// across the face at once. Each colour is blended over its neighbours either side (a cubic
+// B-spline), so there are no seams between stops. On the globe it runs by longitude round the
+// spin axis, so the colours wrap round the sphere and bunch toward its edges as the struts do;
+// the dots behind take the same strip flat across the screen, right to left.
+// New colours join at the back of the strip (round the globe's right edge, out of sight) and
+// travel all the way across, so a change in the room shows up as new colours coming in, never as
+// the globe changing colour where it stands. The strip is built only just ahead: one colour waits
+// beyond the ones the blend reaches. When the next is needed it is taken from the lamps in turn,
+// as they are at that moment, whatever has changed since.
 //
-// Strip coordinates: stop k sits at k; newer stops have higher k. The globe's left edge shows
-// stripHead, its right edge stripHead - CHROMATIC_SPAN, and stripHead rises at CHROMATIC_RATE.
+// Strip coordinates: stop k sits at k; newer stops have higher k. The face's right edge shows
+// stripHead, its left edge stripHead - CHROMATIC_SPAN, and stripHead rises at CHROMATIC_RATE.
 const CHROMATIC_RATE = Number(params.get('chromaticrate')) || 1;
 const CHROMATIC_SPAN = Math.max(1, Number(params.get('chromaticspan')) || 3);
-// Stops the shader takes: enough for the span, the one entering, and one either side to blend to.
+// Stops the shader takes: the span, the one entering, and the two either side the blend reaches.
 // Must be known when the shaders are built, so it comes from the span (a page parameter).
-export const STRIP_STOPS = Math.ceil(CHROMATIC_SPAN) + 3;
+export const STRIP_STOPS = Math.ceil(CHROMATIC_SPAN) + 5;
 // The dots trail the globe by up to this many seconds (the page passes its lag to setRoomUniforms).
 const MAX_LAG_SECONDS = 2;
 let strip = [];          // colours, linear; strip[0] is stop stripBase
@@ -74,28 +78,32 @@ function stepStrip(dt) {
     lampTurn = 0;
   }
   stripHead += Math.max(0, dt || 0) * CHROMATIC_RATE;
-  // one colour waiting beyond the one coming in at the left edge
-  const want = Math.floor(stripHead) + 2;
+  // one colour waiting beyond the newest the blend reaches
+  const want = Math.floor(stripHead) + 3;
   while (stripBase + strip.length - 1 < want) strip.push(nextLampColor());
   // and nothing kept that has gone off the right edge, even for the dots' lag
-  const oldest = Math.floor(stripHead - CHROMATIC_SPAN - MAX_LAG_SECONDS * CHROMATIC_RATE) - 1;
+  const oldest = Math.floor(stripHead - CHROMATIC_SPAN - MAX_LAG_SECONDS * CHROMATIC_RATE) - 3;
   while (strip.length > 1 && stripBase < oldest) { strip.shift(); stripBase++; }
 }
 
 const stripAt = (k) => strip[Math.max(0, Math.min(strip.length - 1, k - stripBase))];
 
 // ---------- Light mode: the page goes light when the room is lit near-white ----------
-// How white a colour is: its weakest channel over its strongest, in linear light. This is the
-// share of the colour that is plain white light (white is 1, a fully saturated colour 0). The
-// white light spectrum from 4000K to 10000K scores 0.38 (4000K) to 0.96 (6500K) to 0.59 (10000K),
-// as the bridge converts a colour temperature, so 0.38 (the warm end) is the line: any colour with
-// at least as much white in it as 4000K counts, tinted or not (pastel pink 0.47, peach 0.49, a
-// lavender 0.83; a strong pink 0.09). The room is near-white when its lamps, each judged on its own
-// colour so a red and a cyan lamp can't add up to white, average at least that. It goes back to
-// dark only below PAPER_LEAVE, so a room sitting right on the line doesn't flicker, and eases over
-// PAPER_SECONDS either way. ?paper=1 or ?paper=0 forces it, for testing.
-const PAPER_ENTER = 0.38;
-const PAPER_LEAVE = 0.32;
+// A lamp colour counts as near-white in either of two ways (written up in mdr.lambda.group's
+// iMac/home-assistant.md, "Light mode"):
+//  * Whiteness: its weakest channel over its strongest, in linear light, the share of it that is
+//    plain white light. 4000K scores 0.38 (as the bridge converts a colour temperature), so any
+//    colour with at least that much white in it counts, tinted or not: pastels, cool whites.
+//  * On the white light spectrum: within WHITE_DUV of the blackbody line, at WHITE_KELVIN or
+//    cooler. Warm whites carry little whiteness (Hue's Read scene, 2890K, is 0.13) but sit right on
+//    the line, so they count here: Read, Concentrate (4292K) and Energize (6410K) all do. Relax
+//    (2237K), amber, coral and pink don't.
+// The room is near-white when at least half its lamp colours are. It goes back to dark only when
+// fewer than half pass looser versions of both tests, so a room on the line doesn't flicker, and
+// eases over PAPER_SECONDS either way. ?paper=1 or ?paper=0 forces it, for testing.
+const WHITENESS = { enter: 0.38, leave: 0.32 };
+const WHITE_KELVIN = { enter: 2700, leave: 2600 };
+const WHITE_DUV = { enter: 0.012, leave: 0.016 };
 const PAPER_SECONDS = 2.5;
 const PAPER_FORCED = params.has('paper') ? Number(params.get('paper')) : null;
 let paperTarget = 0;
@@ -105,11 +113,34 @@ const whiteness = (rgb) => {
   const hi = Math.max(...rgb), lo = Math.min(...rgb);
   return hi > 1e-4 ? lo / hi : 0;
 };
+// The blackbody line in CIE 1960 uv (Krystek's fit, 1000K to 15000K and a little beyond).
+const planckUv = (T) => [
+  (0.860117757 + 1.54118254e-4 * T + 1.28641212e-7 * T * T) / (1 + 8.42420235e-4 * T + 7.08145163e-7 * T * T),
+  (0.317398726 + 4.22806245e-5 * T + 4.20481691e-8 * T * T) / (1 - 2.89741816e-5 * T + 1.61456053e-7 * T * T),
+];
+// A linear sRGB colour's nearest colour temperature, and how far it is from the line (Duv).
+function onWhiteLine([r, g, b]) {
+  const X = 0.4124 * r + 0.3576 * g + 0.1805 * b, Y = 0.2126 * r + 0.7152 * g + 0.0722 * b, Z = 0.0193 * r + 0.1192 * g + 0.9505 * b;
+  const d = X + 15 * Y + 3 * Z;
+  if (d <= 1e-6) return { kelvin: 0, duv: 1 };
+  const u = 4 * X / d, v = 6 * Y / d;
+  let best = { kelvin: 0, duv: Infinity };
+  for (let T = 1500; T <= 25000; T *= 1.01) {
+    const [pu, pv] = planckUv(T), dist = Math.hypot(u - pu, v - pv);
+    if (dist < best.duv) best = { kelvin: T, duv: dist };
+  }
+  return best;
+}
+function nearWhite(rgb, k) {
+  if (whiteness(rgb) >= WHITENESS[k]) return true;
+  const { kelvin, duv } = onWhiteLine(rgb);
+  return kelvin >= WHITE_KELVIN[k] && duv <= WHITE_DUV[k];
+}
 function judgePaper(colors) {
   if (!colors.length) { paperTarget = 0; return; }
-  const w = colors.reduce((sum, c) => sum + whiteness(c), 0) / colors.length;
-  if (w >= PAPER_ENTER) paperTarget = 1;
-  else if (w < PAPER_LEAVE) paperTarget = 0;
+  const share = (k) => colors.filter((c) => nearWhite(c, k)).length / colors.length;
+  if (share('enter') >= 0.5) paperTarget = 1;
+  else if (share('leave') < 0.5) paperTarget = 0;
 }
 
 // How far into light mode the page is: 0 dark, 1 light, eased.
@@ -228,10 +259,10 @@ export function setRoomUniforms(u, lag = 0, paperOn = true) {
   u.paper.value = paperOn ? paper : 0;
   if (stripOn() && strip.length) {
     const head = stripHead - Math.min(lag, MAX_LAG_SECONDS) * CHROMATIC_RATE;
-    const base = Math.floor(head) + 1;
-    // stop j is stripAt(base - j): the newest at the left edge, older to the right
-    for (let j = 0; j < STRIP_STOPS; j++) u.stripLight.value[j].fromArray(stripAt(base - j));
-    u.stripOffset.value = base - head;
+    // stop j is stripAt(top - j): the newest the blend reaches first, older after it
+    const top = Math.floor(head) + 2;
+    for (let j = 0; j < STRIP_STOPS; j++) u.stripLight.value[j].fromArray(stripAt(top - j));
+    u.stripOffset.value = top - head;
     u.stripSpan.value = CHROMATIC_SPAN;
     u.stripOn.value = 1;
     u.roomMix.value = 1;
@@ -251,6 +282,7 @@ export function roomUniforms({ Vector3, Vector4 }) {
     roomCount: { value: 0 }, roomMix: { value: 0 }, roomDrift: { value: 0 }, roomBox: { value: new Vector4(0, 0, 1, 1) },
     stripLight: { value: Array.from({ length: STRIP_STOPS }, () => new Vector3()) },
     stripOn: { value: 0 }, stripOffset: { value: 0 }, stripSpan: { value: CHROMATIC_SPAN },
+    rightG: { value: new Vector3(1, 0, 0) },   // the camera's right, in the globe's own frame (the ink sets it)
     paper: { value: 0 },
   };
 }
@@ -265,18 +297,20 @@ const PAPER_LINEAR = PAPER_SRGB.map(srgbToLinear);
 const INK = 0.06;
 const INK_FULL = 0.8;
 
-// The strip's colour at t (0 the left edge of roomBox, 1 the right): stop j at local position j,
-// blended linearly between neighbours. Written out a stop at a time, every index fixed and no
-// branch: looping over a uniform array by a changing index halved the kiosk Pi's frame rate.
+// The strip's colour at t (0 where colours come in, 1 where they leave): stop j at local position
+// j, each weighted by a cubic B-spline of its distance, so every colour blends over the two stops
+// either side. Written out a stop at a time, every index fixed and no branch: looping over a
+// uniform array by a changing index halved the kiosk Pi's frame rate.
 const stripTerms = Array.from({ length: STRIP_STOPS }, (_, j) =>
-  `c += stripLight[${j}] * max(0.0, 1.0 - abs(local - ${j}.0));`).join('\n    ');
+  `x = abs(local - ${j}.0); a = max(0.0, 2.0 - x); b = max(0.0, 1.0 - x); c += stripLight[${j}] * (a * a * a - 4.0 * b * b * b);`).join('\n    ');
 
 // The tint, as MDR's CRT shader (web/shaders/crt.frag.glsl, room_gradient and apply_room_tint)
 // makes it: one stop per light across the screen, mostly left to right with a slight diagonal and
 // a slow drift (across roomBox: the whole canvas); each lamp's colour as it reports it
 // (ROOM_SATURATION below), at full brightness whatever the lamp's. In HYPERCHROMATIC the strip
-// instead, across roomBox (the globe's square), at the same slight diagonal. Here the globe is
-// white, so it multiplies a linear colour, before the output's colour space.
+// instead: round the globe by longitude where the shader sets roomPhi (the struts and arrow),
+// otherwise right to left across roomBox at the same slight diagonal. Here the globe is white, so
+// it multiplies a linear colour, before the output's colour space.
 // In light mode (paper) the picture is redrawn as ink on paper: black becomes the paper, and a
 // colour becomes that far (by its brightness, as the eye sees it) from the paper toward ink of the
 // room's colour, so a lit strut is dark ink and a dim dot a pale one.
@@ -289,6 +323,18 @@ export const roomTintChunk = /* glsl */`
   uniform vec3 stripLight[STRIP_STOPS];   // linear; the newest at the left edge
   uniform float stripOn, stripOffset, stripSpan;
   uniform float paper;
+  // Set by a shader that lays the strip round the globe (see roomGlobePhi): the angle round the spin
+  // axis from the side facing the eye, +pi/2 the globe's right edge, -pi/2 its left. 9: not set.
+  float roomPhi = 9.0;
+  // That angle for a point p in the globe's own frame, its y the spin axis, given the eye and the
+  // camera's right in the same frame.
+  float roomGlobePhi(vec3 p, vec3 eye, vec3 right) {
+    vec2 q = p.xz;
+    if (dot(q, q) < 1e-6) return 0.0;   // on the axis: as if facing the eye
+    vec2 e = normalize(eye.xz), r = normalize(right.xz);
+    q = normalize(q);
+    return atan(dot(q, r), dot(q, e));
+  }
   vec3 roomGradient(float t) {
     if (roomCount < 1.5) return roomLight[0];
     if (roomCount < 2.5) return mix(roomLight[0], roomLight[1], t);
@@ -304,16 +350,30 @@ export const roomTintChunk = /* glsl */`
   vec3 stripColor(float t) {
     float local = stripOffset + t * stripSpan;
     vec3 c = vec3(0.0);
+    float x, a, b;
     ${stripTerms}
-    // back to gamma-encoded, as the lamps' gradient is, for the shared steps below
-    return pow(c, vec3(1.0 / 2.2));
+    // (the B-spline's 1/6, once) and back to gamma-encoded, as the lamps' gradient is, for the
+    // shared steps below
+    return pow(max(c / 6.0, 0.0), vec3(1.0 / 2.2));
+  }
+  // The strip at screen position t, or round the globe where roomPhi is set: across its face from
+  // the right edge (t 0, colours coming in) to the left (t 1, going out), and round the back a
+  // blend from the colour going out to the one coming in, so the far side of the pole has no seam.
+  vec3 roomStrip(float t) {
+    const float HALF_PI = 1.5707963;
+    if (roomPhi > 8.0) return stripColor(t);
+    if (abs(roomPhi) <= HALF_PI) return stripColor((HALF_PI - roomPhi) / 3.1415927);
+    float s = roomPhi < 0.0 ? (-HALF_PI - roomPhi) / 3.1415927 : 1.0 - (roomPhi - HALF_PI) / 3.1415927;
+    return mix(stripColor(1.0), stripColor(0.0), smoothstep(0.0, 1.0, s));
   }
   // The room's colour here as a linear multiplier (white when there's no room to show).
   vec3 roomColor() {
     if (roomMix <= 0.0) return vec3(1.0);
     vec2 uv = (gl_FragCoord.xy - roomBox.xy) / roomBox.zw;
     float diag = uv.x * 0.8 + (1.0 - uv.y) * 0.2;
-    vec3 room = stripOn > 0.5 ? stripColor(clamp(diag, 0.0, 1.0)) : roomGradient(clamp(diag + roomDrift * roomMix, 0.0, 1.0));
+    // the strip runs the other way, right to left, as the globe's face turns
+    float back = (1.0 - uv.x) * 0.8 + (1.0 - uv.y) * 0.2;
+    vec3 room = stripOn > 0.5 ? roomStrip(clamp(back, 0.0, 1.0)) : roomGradient(clamp(diag + roomDrift * roomMix, 0.0, 1.0));
     float hi = max(room.r, max(room.g, room.b));
     float lo = min(room.r, min(room.g, room.b));
     float range = hi - lo;
