@@ -97,8 +97,9 @@ export function setGlobeView(eye, right) {
 // A lamp colour counts as near-white in either of two ways (written up in mdr.lambda.group's
 // iMac/home-assistant.md, "Light mode"):
 //  * Whiteness: its weakest channel over its strongest, in linear light, the share of it that is
-//    plain white light. 4000K scores 0.38 (as the bridge converts a colour temperature), so any
-//    colour with at least that much white in it counts, tinted or not: pastels, cool whites.
+//    plain white light. 4000K scores 0.38 (as the bridge converts a colour temperature); the line
+//    is 0.30, so any colour with at least that much white in it counts, tinted or not: pastels
+//    (the CF4 scene's pink is 0.33), cool whites.
 //  * On the white light spectrum: within WHITE_DUV of the blackbody line, at WHITE_KELVIN or
 //    cooler. Warm whites carry little whiteness (Hue's Read scene, 2890K, is 0.13) but sit right on
 //    the line, so they count here: Read, Concentrate (4292K) and Energize (6410K) all do. Relax
@@ -106,7 +107,7 @@ export function setGlobeView(eye, right) {
 // The room is near-white when at least half its lamp colours are. It goes back to dark only when
 // fewer than half pass looser versions of both tests, so a room on the line doesn't flicker, and
 // eases over PAPER_SECONDS either way. ?paper=1 or ?paper=0 forces it, for testing.
-const WHITENESS = { enter: 0.38, leave: 0.32 };
+const WHITENESS = { enter: 0.3, leave: 0.25 };
 const WHITE_KELVIN = { enter: 2700, leave: 2600 };
 const WHITE_DUV = { enter: 0.012, leave: 0.016 };
 const PAPER_SECONDS = 2.5;
